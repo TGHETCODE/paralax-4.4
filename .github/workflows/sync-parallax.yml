@@ -1,0 +1,26 @@
+name: Sync Parallax source
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch archive
+        run: |
+          set -e
+          curl -fsSL "https://tmpfiles.org/wvAnkG868egg/parallax_v4.zip" -o page.html
+          URL=$(grep -oE 'https://tmpfiles.org/dl/[^"]+' page.html | head -n 1)
+          curl -fsSL "$URL" -o /tmp/parallax.zip
+          unzip -o /tmp/parallax.zip -d .
+          cp /tmp/parallax.zip PARALLAX_V4.4.zip
+          cp /tmp/parallax.zip PARALLAX_V4.zip
+          rm -f page.html
+      - name: Commit and push
+        run: |
+          git config user.name "TGHETCODE"
+          git config user.email "TGHETCODE@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; else git commit -m "Update PARALLAX V4.4: Echo Wing, first-person puzzle, progression guards"; git push; fi
