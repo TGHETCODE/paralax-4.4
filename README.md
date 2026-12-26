@@ -1,7 +1,26 @@
-# PARALLAX — THE FRACTURED REALITY (v4.7 FLAGSHIP)
+# PARALLAX — THE FRACTURED REALITY (v4.9 — HARDCORE DIMENSION OVERHAUL)
 
-Bản hợp nhất: combat/co-op của v3 + giải đố không gian **Phase Rift** + hệ thống hồ sơ kết thúc + **Khu Echo** (giải đố túi đồ, bản đồ 5 phòng) + **Hồ sơ Nhân vật** (tình cảm, kỷ niệm).
-Vite + Vanilla JS (ES Modules) + Canvas + Web Audio tự tổng hợp, không dùng asset ngoài.
+Bản hợp nhất: combat/co-op của v3 + giải đố không gian **Phase Rift** + hệ thống hồ sơ kết thúc + **Khu Echo** (giải đố túi đồ, bản đồ 5 phòng) + **Khu Lăng Kính / Phòng Quan Sát** (góc nhìn thứ nhất, túi đồ dùng chung) + **Hồ sơ Nhân vật** (tình cảm, kỷ niệm) + **HARDCORE Nightmare Protocol**, **Jailer Execution**, **Dimensional Prison**.
+Vite + Vanilla JS (ES Modules) + Canvas + Web Audio tự tổng hợp. Không dùng asset ảnh ngoài: mọi khu vực được vẽ bằng Canvas, bản build đơn tệp nhúng thẳng JS + CSS vào `PARALLAX_V4.html`.
+
+## Thay đổi v4.9 — Hardcore Dimension Overhaul
+
+- **Đổi thế giới:** cooldown 1 giây; bị chặn khi Dimensional Prison đang phong ấn (thả phong ấn trả lại quyền đổi ngay, kể cả khi còn cooldown).
+- **Dimensional Prison:** Quản Ngục niệm → chặn đổi thế giới → nguy hiểm chủ động → thả phong ấn.
+- **HARDCORE Nightmare Protocol:** tăng máu, sát thương và giai đoạn boss; Quản Ngục hóa điên lần duy nhất dưới 15% máu.
+- **Awakening Burst:** khi HP dưới 30%, sát thương người chơi ×2 (có trễ bật/tắt); đòn combo thứ 4 phóng hai vệt lửa.
+- **Quản Ngục (Jailer) — kĩ năng mới:** Void Slash (cảnh báo hành lang rồi chém), Phantom Rush (lao tới, sốc mục tiêu, không kẹt), Chain Execution (vòng xích giữ chân).
+- **Jailer Execution:** Quản Ngục còn 0 HP chưa chết ngay; khóa vào đoạn kết liễu rồi mới tính thắng.
+- **Giao diện dark sci-fi (v4.9):** `src/redesign.css` làm lại menu, HUD, cảnh báo boss và bộ đếm thế giới; cài đặt có mức cường độ hiệu ứng.
+- **Kiểm thử:** thêm `tests/overhaul.test.mjs` (14 test cho các nội dung trên). Tổng **120/120** test đạt (`npm test`).
+
+## Thay đổi v4.8
+
+- **Khu Lăng Kính:** ghép hai mảnh lăng kính trong túi đồ thành gương thức tỉnh (chỉ một lần); hiệu ứng vệt chém lửa vẽ mỗi khung hình không lỗi.
+- **Quản Ngục:** hóa dạng thứ hai ở 30% HP (to gấp 1,4 lần, giáp tối, nhiều trợ thủ hơn); Hắc Mang cảnh báo hành lang, Mưa Hắc Ám gây 26 sát thương; giáp ảo hấp thụ đòn trước HP; AI tự phục hồi khi trạng thái lạc.
+- **Cơ chế:** Awakening Burst ×2; Quản Ngục có 2 dạng kĩ năng mới.
+- **Quản lý màn chơi:** tiến trình màn đã qua lưu riêng (`parallax-levels-v4`); mã admin chỉ mở khóa trong phiên, không lưu vào tiến trình; đồng đội đã ngã không còn đứng yên vô hình.
+- **Kiểm thử:** `tests/upgrade.test.mjs`, `tests/overhaul.test.mjs`.
 
 ## Chạy game
 
@@ -135,7 +154,7 @@ Mở từ menu **KHÁM PHÁ KHU ECHO // GIẢI ĐỐ TÚI ĐỒ** (hoặc nút *
 
 ## Lưu trữ
 
-- `localStorage` `parallax-save-v4` (bản lưu tiến trình), `parallax-archive-v4` (hồ sơ kết thúc + kỷ lục sector) và `parallax-settings-v4` (cài đặt).
+- `localStorage` `parallax-save-v4` (bản lưu tiến trình), `parallax-archive-v4` (hồ sơ kết thúc + kỷ lục sector), `parallax-checkpoint-v4` (bản chụp bước ngoặt để quay lại), `parallax-settings-v4` (cài đặt) và `parallax-levels-v4` (màn đã qua).
 - Tự động lưu ở ranh giới sector, sau hội thoại và khi hoàn thành phòng Rift.
 - `migrateSave` đọc được bản lưu v2/v3 cũ; mọi giá trị được chuẩn hóa (không `NaN`/`undefined`), stats kẹp 0..10.
 
@@ -144,22 +163,38 @@ Mở từ menu **KHÁM PHÁ KHU ECHO // GIẢI ĐỐ TÚI ĐỒ** (hoặc nút *
 ```
 src/
   main.js          vòng lặp 60 Hz, HUD, chuyển sector, kết thúc, hook QA window.__PARALLAX__
-  state.js         schema v4, chuẩn hóa, evaluateEnding, migration, archive, adapter game
+  state.js         schema v4, chuẩn hóa, evaluateEnding, migration, archive, checkpoint
   escape.js        Khu Echo: dữ liệu phòng/vật phẩm, logic túi đồ, vẽ phòng, giao diện overlay
+  firstperson.js   Khu Lăng Kính / Phòng Quan Sát (góc nhìn thứ nhất, túi đồ dùng chung)
+  progression.js   cờ mở khóa, Khu Echo / Khu Lăng Kính, hồ sơ tiến trình
+  ascension.js     Jailer Execution, Dimensional Prison, kết liễu Quản Ngục
+  hardcore.js      HARDCORE Nightmare Protocol
+  jailer.js        phong ấn Dimensional Prison
+  dimension.js     đổi thế giới, cooldown
+  levelProgress.js quản lý màn chơi, mã admin, lưu màn đã qua
   levels.js        9 sector (combat + rift)
+  combat.js        chiến đấu, boss Quản Ngục / Sentinel-9, kĩ năng v4.8–v4.9
+  entities.js      nhân vật, quái, boss, sprite
   puzzles.js       engine + vẽ phòng Phase Rift
-  ui.js            DOM shell, ô nhập tên, hồ sơ kết thúc + bản đồ nhánh + gợi ý, Hồ sơ Nhân vật, lịch sử hội thoại
-  settings.js      cài đặt (ngôn ngữ, đồ họa, CRT, âm thanh) + từ điển vi/en cho giao diện
+  puzzle.js        hàm phụ trợ giải đố
   rpg.js           lớp vẽ RPG: tường gạch đá, sàn đá, đuốc, cổng sắt, cửa vòm, ấn ký rune
-  combat.js entities.js audio.js input.js fx.js world.js puzzle.js dialogue.js cutscene.js style.css
+  ui.js            DOM shell, ô nhập tên, hồ sơ kết thúc, Hồ sơ Nhân vật, lịch sử hội thoại
+  settings.js      cài đặt (ngôn ngữ, đồ họa, CRT, âm thanh, cường độ hiệu ứng) + từ điển vi/en
+  heroSprites.js portraits.js dialogue.js cutscene.js audio.js input.js fx.js world.js
+  style.css redesign.css  giao diện dark sci-fi v4.8–v4.9
   data/
     endings.js     11 hồ sơ kết thúc (màu, lời thoại, thông điệp, gợi ý)
+    levels.js      dữ liệu 9 sector
     rift-rooms.js  4 phòng Rift
     story-rift.js  hội thoại Rift + 3 lựa chọn cuối mở rộng
-    dialogues.js story-extra.js encounters.js levels.js
+    dialogues.js story-extra.js encounters.js
     bonds.js       5 hồ sơ nhân vật: tiểu sử, quà tặng, kỷ niệm (vi/en)
 tests/
-  state.test.mjs   36 test state / migration / 11 kết thúc
-  rift.test.mjs    13 test phòng Rift (gồm chứng minh giải được ở 1P và 2P)
-  escape.test.mjs  5 test Khu Echo (dữ liệu, chuẩn hóa, chuỗi giải đố đầy đủ, quà & niềm tin)
+  state.test.mjs        36 test state / migration / 11 kết thúc
+  fixes.test.mjs        22 test sửa lỗi v4.5–v4.7
+  progression.test.mjs  17 test tiến trình, cờ mở khóa, khu vực
+  overhaul.test.mjs     14 test v4.9 (Hardcore, Jailer, Prison, giao diện)
+  upgrade.test.mjs      13 test v4.8 (Khu Lăng Kính, Quản Ngục dạng 2, quản lý màn)
+  rift.test.mjs         5 test phòng Rift (1P và 2P)
+  escape.test.mjs       5 test Khu Echo
 ```
