@@ -707,9 +707,16 @@ function drawRoom(ctx, wi, frame, glow) {
 
 function drawRiftPlayer(ctx, p, frame, glow, room) {
   const view = {
+    // drawHero reads id for bob/aura phase; without it the sprite matrix
+    // becomes NaN and the hero is drawn at the room origin (top-left).
+    id: p.id,
     sprite: p.sprite,
     x: p.x,
     y: p.y,
+    awakenBurst: false,
+    combo: 0,
+    comboT: 0,
+    parryT: 0,
     facing: p.facing,
     moving: p.moving,
     hurtT: p.hurtT,

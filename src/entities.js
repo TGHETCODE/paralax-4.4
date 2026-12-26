@@ -407,8 +407,9 @@ export function drawHero(ctx, p, t, glow) {
   // Living aura under the hero: a cached additive halo (no per-frame gradient).
   ctx.save()
   ctx.globalCompositeOperation = 'lighter'
-  const auraPulse = 0.72 + 0.28 * Math.sin(t * 0.09 + p.id * 1.4)
-  halo(ctx, p.x, p.y + 12, transformed ? 42 : 38, transformed ? '#ffb347' : p.id === 0 ? '#a77be0' : '#ff8fb0', (transformed ? 0.62 : 0.42) * auraPulse)
+  const pid = p.id || 0
+  const auraPulse = 0.72 + 0.28 * Math.sin(t * 0.09 + pid * 1.4)
+  halo(ctx, p.x, p.y + 12, transformed ? 42 : 38, transformed ? '#ffb347' : pid === 0 ? '#a77be0' : '#ff8fb0', (transformed ? 0.62 : 0.42) * auraPulse)
   ctx.restore()
 
   let state = 'idle'
@@ -424,7 +425,7 @@ export function drawHero(ctx, p, t, glow) {
   if (p.dashT > 0) ctx.globalAlpha = 0.78
 
   const spr = heroFrame(p.sprite, state, t)
-  const bob = p.moving || p.dashT > 0 ? 0 : Math.sin(t * 0.08 + p.id * 1.7) * 0.7
+  const bob = p.moving || p.dashT > 0 ? 0 : Math.sin(t * 0.08 + pid * 1.7) * 0.7
 
   // Sword pose for KAI: windup holds the blade back, the cut sweeps it
   // through the full arc, and the finisher wraps it in flame.
@@ -457,7 +458,7 @@ export function drawHero(ctx, p, t, glow) {
   ctx.save()
   ctx.translate(p.x, p.y + 14 + bob)
   ctx.scale(p.facing, 1)
-  const sway = Math.sin(t * 0.16 + p.id * 1.7) * 2.6
+  const sway = Math.sin(t * 0.16 + pid * 1.7) * 2.6
   const speedK = p.moving ? 1 : 0.55
   ctx.fillStyle = transformed ? '#3c1408' : hero.coatDark
   ctx.beginPath()
@@ -521,7 +522,7 @@ export function drawHero(ctx, p, t, glow) {
     ctx.save()
     ctx.globalCompositeOperation = 'lighter'
     ctx.globalAlpha = ik * 0.6
-    ctx.strokeStyle = p.id === 0 ? '#a77be0' : '#ff8fb0'
+    ctx.strokeStyle = pid === 0 ? '#a77be0' : '#ff8fb0'
     ctx.lineWidth = 1.4
     ctx.beginPath()
     ctx.ellipse(p.x, p.y - 4, 17, 26, 0, 0, TAU)
