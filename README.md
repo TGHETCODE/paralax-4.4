@@ -1,7 +1,7 @@
 # PARALLAX — THE FRACTURED REALITY (v4.9 — HARDCORE DIMENSION OVERHAUL)
 
 Bản hợp nhất: combat/co-op của v3 + giải đố không gian **Phase Rift** + hệ thống hồ sơ kết thúc + **Khu Echo** (giải đố túi đồ, bản đồ 5 phòng) + **Khu Lăng Kính / Phòng Quan Sát** (góc nhìn thứ nhất, túi đồ dùng chung) + **Hồ sơ Nhân vật** (tình cảm, kỷ niệm) + **HARDCORE Nightmare Protocol**, **Jailer Execution**, **Dimensional Prison**.
-Vite + Vanilla JS (ES Modules) + Canvas + Web Audio tự tổng hợp. Không dùng asset ảnh ngoài: mọi khu vực được vẽ bằng Canvas, bản build đơn tệp nhúng thẳng JS + CSS vào `PARALLAX_V4.html`.
+Vite + Vanilla JS (ES Modules) + Canvas + Web Audio tự tổng hợp. Không dùng asset ảnh ngoài: mọi khu vực được vẽ bằng Canvas, bản build đơn tệp nhúng thẳng JS + CSS vào `PARALLAX_V4.9.html`.
 
 ## Thay đổi v4.9 — Hardcore Dimension Overhaul
 
@@ -24,9 +24,9 @@ Vite + Vanilla JS (ES Modules) + Canvas + Web Audio tự tổng hợp. Không d�
 
 ## Chạy game
 
-- **Mở ngay:** nhấp đúp `PARALLAX_V4.html` (một tệp duy nhất, JS + CSS đã nhúng, chạy qua `file://`).
+- **Mở ngay:** nhấp đúp `PARALLAX_V4.9.html` (một tệp duy nhất, JS + CSS đã nhúng, chạy qua `file://`).
 - **Dev:** `npm install` rồi `npm run dev`.
-- **Build lại:** `npm run build` → `dist/index.html` (một tệp); chép đè sang `PARALLAX_V4.html` nếu cần.
+- **Build lại:** `npm run build` → `dist/index.html` (một tệp); chép đè sang `PARALLAX_V4.9.html` nếu cần.
 - **Test:** `npm test` (hoặc `node --test tests/`).
 
 ## Điều khiển
@@ -195,6 +195,7 @@ tests/
   progression.test.mjs  17 test tiến trình, cờ mở khóa, khu vực
   overhaul.test.mjs     14 test v4.9 (Hardcore, Jailer, Prison, giao diện)
   upgrade.test.mjs      13 test v4.8 (Khu Lăng Kính, Quản Ngục dạng 2, quản lý màn)
+  hardening.test.mjs    10 test v4.9 (cờ Echo/Prism, luật kết thúc, checkpoint HP 100, chống skip)
   rift.test.mjs         5 test phòng Rift (1P và 2P)
   escape.test.mjs       5 test Khu Echo
 ```
