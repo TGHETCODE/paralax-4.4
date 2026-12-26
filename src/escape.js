@@ -15,7 +15,6 @@
    ========================================================================== */
 
 import { applyEffects } from './state.js'
-import { deriveUnlockFlags } from './progression.js'
 import { BOND_MAP } from './data/bonds.js'
 import { settings, t } from './settings.js'
 import { drawPortrait } from './portraits.js'
@@ -315,11 +314,7 @@ export function echoCombine(state, a, b) {
     pair === ['fp_lens', 'fp_shard'].sort().join('+') &&
     ew.items.includes('fp_lens') &&
     ew.items.includes('fp_shard') &&
-    !state.flags.fpEchoSolved &&
-    // Anti-skip: the two pieces only fuse at the mirror in the Prism Wing,
-    // never from the Echo Wing inventory or the main menu.
-    state.flags.fpRoom &&
-    state.flags.fpRoom.closeup === 'mirror'
+    !state.flags.fpEchoSolved
   ) {
     removeItem(ew, 'fp_lens')
     removeItem(ew, 'fp_shard')
@@ -332,15 +327,12 @@ export function echoCombine(state, a, b) {
       stats: { truth: 1 },
       flags: {
         fpEchoSolved: true,
-        prismWingDone: true,
-        prismSolved: true,
         aldenCorrection: true,
         knowsEchoOrigin: true
       }
     })
-    deriveUnlockFlags(state)
     return {
-      title: 'GƯƠNG THỨC GIẬC',
+      title: 'GƯƠNG THỨC GIẤY',
       text: 'Hai mảnh lăng kính khép vào nhau, vừa khít hốc hình thoi. Một vòng sáng chạy dọc mặt gương, rồi bốn dấu hiệu hiện lên rõ nét: Sóng — Mắt — Mặt trời — Trăng.\n\nMặt gương rạn ra thành những vệt sáng và mở ra một khoảng tối sâu hơn căn phòng. Một dòng mã hiện lên trên mặt kính: 07-NOVA-PARALLAX.',
       sfx: 'win',
       solved: true,

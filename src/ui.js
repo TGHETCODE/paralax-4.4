@@ -107,7 +107,7 @@ export function shellHTML() {
         <button id="btn-history" type="button" data-i18n="topbar.history">LỊCH SỬ</button>
         <button id="btn-archive" type="button"><span data-i18n="topbar.archive">HỒ SƠ</span> <span id="archive-count">0/11</span></button>
         <button id="btn-levels" type="button" data-i18n="topbar.levels">MÀN CHƠI</button>
-        <button id="btn-settings" type="button" data-i18n="topbar.settings">◫ CÀI ĐẶT</button>
+        <button id="btn-settings" type="button" data-i18n="topbar.settings">⚙ CÀI ĐẶT</button>
         <button id="btn-menu" type="button" data-i18n="topbar.menu">MENU</button>
       </div>
     </div>
@@ -255,7 +255,7 @@ Nhấn để trở về lối thoát.</p>
                 <button id="menu-bonds" type="button"><span class="mb-idx">05</span><span class="mb-label" data-i18n="menu.character">HỒ SƠ NHÂN VẬT</span><small>CHARACTER</small></button>
                 <button id="menu-echo" type="button"><span class="mb-idx">06</span><span class="mb-label" data-i18n="menu.echo">KHÁM PHÁ KHU ECHO // GIẢI ĐỐ TÚI ĐỒ</span><small>ECHO WING</small></button>
                 <button id="menu-levels" type="button"><span class="mb-idx">07</span><span class="mb-label" data-i18n="menu.levels">MÀN CHƠI // TIẾN TRÌNH</span><small>LEVELS</small></button>
-                <button id="menu-settings" type="button"><span class="mb-idx">08</span><span class="mb-label" data-i18n="menu.settings">◫ CÀI ĐẶT // NGÔN NGỮ &amp; ĐỒ HỌA</span><small>SETTINGS</small></button>
+                <button id="menu-settings" type="button"><span class="mb-idx">08</span><span class="mb-label" data-i18n="menu.settings">⚙ CÀI ĐẶT // NGÔN NGỮ &amp; ĐỒ HỌA</span><small>SETTINGS</small></button>
                 <button id="menu-exit" class="btn-exit" type="button"><span class="mb-idx">09</span><span class="mb-label" data-i18n="menu.exit">THOÁT</span><small>EXIT</small></button>
               </nav>
               <div class="menu-hc-note" data-i18n="menu.hcNote">Cực khó: AI nhanh hơn, ít hồi phục hơn, Quản Ngục có thêm giai đoạn.</div>
@@ -296,8 +296,8 @@ Nhấn để trở về lối thoát.</p>
         <div class="echo-brand">KHU ECHO <span>// ECHO WING</span></div>
         <div class="echo-room" id="echo-room-name"></div>
         <div class="echo-actions">
-          <button id="echo-bonds" type="button" data-i18n="echo.bonds">◈ HỒ SƠ NHÂN VẬT</button>
-          <button id="echo-close" type="button" data-i18n="echo.close">◫ RỜI KHU ECHO</button>
+          <button id="echo-bonds" type="button" data-i18n="echo.bonds">♥ HỒ SƠ NHÂN VẬT</button>
+          <button id="echo-close" type="button" data-i18n="echo.close">RỜI KHU ECHO ✕</button>
         </div>
       </div>
       <div class="echo-body">
@@ -342,7 +342,7 @@ Nhấn để trở về lối thoát.</p>
         <div class="echo-room" id="fp-room-name"></div>
         <div class="echo-actions">
           <button id="fp-back" type="button">← LÙI</button>
-          <button id="fp-close" type="button">◫ RỜI PHÒNG</button>
+          <button id="fp-close" type="button">RỜI PHÒNG ✕</button>
         </div>
       </div>
       <div class="echo-body">
@@ -383,7 +383,7 @@ Nhấn để trở về lối thoát.</p>
     <div class="modal-panel">
       <div class="modal-head">
         <div id="modal-title" class="modal-title"></div>
-        <button id="modal-close" type="button" data-i18n="modal.close">◫ ĐÓNG</button>
+        <button id="modal-close" type="button" data-i18n="modal.close">ĐÓNG ✕</button>
       </div>
       <div id="modal-body" class="modal-body"></div>
     </div>
@@ -542,7 +542,7 @@ export function levelsHTML(levels, clearedList = [], currentIndex = 0, adminUnlo
           ? st.current
             ? '▶ ' + (en ? 'NOW PLAYING' : 'ĐANG CHƠI')
             : '○ ' + (en ? 'NOT CLEARED' : 'CHƯA HOÀN THÀNH')
-          : '◫ ' + (en ? 'LOCKED' : 'KHÓA')
+          : '🔒 ' + (en ? 'LOCKED' : 'KHÓA')
       const stateSub = st.cleared
         ? bestText
           ? (en ? 'BEST ' : 'TỐT NHẤT ') + bestText

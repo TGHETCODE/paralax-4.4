@@ -1,25 +1,7 @@
-# PARALLAX — THE FRACTURED REALITY (v4.9.0 — HARDCORE DIMENSION OVERHAUL)
+# PARALLAX — THE FRACTURED REALITY (v4.7 FLAGSHIP)
 
-Bản hợp nhất: combat/co-op của v3 + giải đố không gian **Phase Rift** + hệ thống hồ sơ kết thúc + **Khu Echo** (giải đố túi đồ, bản đồ 5 phòng) + **Khu Lăng Kính / Phòng Quan Sát** (góc nhìn thứ nhất, túi đồ dùng chung) + **Hồ sơ Nhân vật** (tình cảm, kỷ niệm) + **HARDCORE Nightmare Protocol**, **Jailer Execution**, **Dimensional Prison**.
-Vite + Vanilla JS (ES Modules) + Canvas + Web Audio tự tổng hợp. **Không dùng asset ảnh ngoài:** toàn bộ Khu Echo và Khu Lăng Kính được vẽ thủ tục bằng Canvas (không có tệp `echo-*.png` nào được nạp); `vite.config.js` đặt `assetsInlineLimit` lớn để mọi asset (nếu thêm sau này) được nhúng thẳng vào `PARALLAX_V4.html` khi build đơn tệp.
-
-## Thay đổi v4.9.0 — Hardcore Dimension Overhaul
-
-- **Khu Lăng Kính (Prism Wing / Phòng Quan Sát) — vá lỗi toàn diện:**
-  - Cờ hoàn thành được đồng bộ hai chiều vào `state.flags`: `fpEchoSolved`, `prismWingDone`, `prismSolved` và object lồng `prismWing.flags.prismWingDone/prismSolved`, đi qua `deriveUnlockFlags(state)` (nguồn chân lý duy nhất) ở cả lúc ghi và lúc tải/khôi phục. Hoàn thành Khu Lăng Kính được giữ nguyên qua save/load, checkpoint và tua lại bước ngoặt.
-  - Khóa cổng vào: `fpGate` chỉ mở khi `echoWingComplete(state)` thật sự đúng (không nhận cờ phẳng giả khi object lồng `echoWing.flags.echoWingDone = false`).
-  - Thứ tự thoát: nút `◫ RỜI PHÒNG` và phím `Esc` đều đóng bàn phím số → cận cảnh → mới thoát phân khu; khi thoát luôn dọn `fpRoom.closeup`, khóa `releaseAll()/clearEdges()` và bật cooldown chống spam tái vào.
-  - Chống nhảy cóc: hai mảnh lăng kính (`fp_lens` + `fp_shard`) chỉ ghép được khi đang mở cận cảnh gương trong Khu Lăng Kính (không ghép được từ túi đồ Khu Echo/menu chính); đổi WORLD A/B bị chặn khi overlay mở; cổng khóa chặn cả hai thế giới nên không thể dịch chuyển xuyên tường.
-  - Hitbox canvas tính theo `getBoundingClientRect()` nên không lệch khi đổi kích thước cửa sổ; không dùng ảnh rời nên bản đơn tệp không gãy ảnh.
-- **Giao diện viết tay kiểu analog terminal (`src/overhaul.css` + `src/ui.js`):** bỏ thẻ bo góc đồng loạt, glow neon, `backdrop-filter`, thanh tiến trình gradient cầu vồng; dùng viền 1px sắc nét, dấu ngoặc góc kỹ thuật, bảng màu nền tối `#090b0f/#0d1117` — chữ `#e6edf3` — phụ `#8b949e` — một màu nhấn cho mỗi chiều không gian (cyan World A / đỏ đồng World B); scanline + nhiễu hạt mờ; lưới tọa độ ở menu; 3 tầng chữ, đoạn thoại tối đa 64–68ch, `tabular-nums` cho số liệu; ký hiệu hình học `◈ ▸ ◫ //` thay emoji trang trí; hover dịch vạch chỉ thị 4px trong ~150ms; HUD tối giản tự mờ khi đứng yên (`body.hud-dim`).
-- **Chuẩn hóa hồi máu = 100:** trạm sửa chữa hồi đúng `+100 HP` (bỏ giảm trừ hardcore, kẹp `maxHp`, kèm floating text `+100 HP` và toast `HP: 100`), ghi ngay vào save; orb hồi máu = 100; hồi sinh đồng đội = 100; nhân vật ngã được khôi phục từ save = 100; HUD + checkpoint đồng bộ qua `syncPositions()`.
-- **Chuẩn hóa cờ mở khóa (`deriveUnlockFlags`):** đồng bộ hai chiều `echoWingDone`, `aldenCode`, `fpEchoSolved`, `prismWingDone`, `prismSolved` với object lồng; object lồng vắng mặt/`undefined` không bao giờ ghi đè cờ phẳng; cổng `c4_lab` chỉ khóa khi thực sự thiếu điều kiện.
-- **Bộ chấm 11 kết thúc:** chuyển sang bảng predicate khai báo `ENDING_RULES` theo đúng thứ tự ưu tiên 1→10; `evaluateEndingDebug(state)` trả `{ ending, winningRuleId, priority }`; giữ nguyên 11 id, `subject07Promise` bền qua đổi thế giới/reload, `finalIntent` không bị xoá trước khi chấm kết thúc.
-- **Checkpoint vs Archive:** `parallax-archive-v4` chỉ gom (union-only) ending, mark Observer (`archiveMarks`) và best time — không bị ghi đè khi chơi lại/tua; checkpoint/snapshot được deep-clone khi ghi và khi khôi phục (`cloneState`), `adoptState` nhận bản sao độc lập; chuẩn hóa/migrate chạy trước khi sanitize.
-- **Phím động:** `c1_hint` lấy nhãn phím trực tiếp từ `KEYMAP` (không còn `[E]/[F]` cứng).
-- **Kiểm thử:** thêm `tests/hardening.test.mjs` (11/11 ending bằng fixture độc lập, round-trip cờ Echo/Prism + `c4_lab`, rewind giữ 2 ending trong archive, hồi máu đúng 100, luồng Khu Lăng Kính + save/load, chống skip/clip, phím động). Tổng **129/129** test đạt (`npm test`).
-
-Các thay đổi v4.8: Hardcore Nightmare Protocol, Dimensional Prison, Jailer Execution, Dimension Shift cooldown 1 giây, Awakening Burst ×2, giao diện dark sci-fi (nền `redesign.css`).
+Bản hợp nhất: combat/co-op của v3 + giải đố không gian **Phase Rift** + hệ thống hồ sơ kết thúc + **Khu Echo** (giải đố túi đồ, bản đồ 5 phòng) + **Hồ sơ Nhân vật** (tình cảm, kỷ niệm).
+Vite + Vanilla JS (ES Modules) + Canvas + Web Audio tự tổng hợp, không dùng asset ngoài.
 
 ## Chạy game
 

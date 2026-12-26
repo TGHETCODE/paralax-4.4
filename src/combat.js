@@ -309,15 +309,8 @@ export function resetPlayersFull() {
   cb.over = false
 }
 
-/** Standard heal amount restored by every heal station / heal event (v4.9). */
-export const HEAL_AMOUNT = 100
-
-/**
- * Heal living players. `opts.raw` (used by heal stations) restores the exact
- * standardized amount without the hardcore reduction: min(maxHp, hp + 100).
- */
-export function healPlayers(amount, opts = {}) {
-  if (!opts.raw) amount = hcHeal(amount)
+export function healPlayers(amount) {
+  amount = hcHeal(amount)
   for (const p of cb.players) {
     if (p.lost) continue
     if (p.downed) {
@@ -326,8 +319,7 @@ export function healPlayers(amount, opts = {}) {
       p.hp = 1
       p.inv = 60
     }
-    p.hp = Math.min(p.maxHp ?? HEAL_AMOUNT, p.hp + amount)
-    p.hp = Math.max(1, Math.round(p.hp))
+    p.hp = Math.min(p.maxHp, p.hp + amount)
     updateLastStandFlag(p)
     updateAwakenBurstFlag(p)
     rise(p.x, p.y, '#54e38e', 10, 40)
@@ -429,12 +421,11 @@ export function hurtPlayer(p, dmg, kx, ky, hooks) {
 
 function dropOrb(x, y, world, chance) {
   if (Math.random() > hcOrbChance(chance)) return
-  // v4.9: every healing drop restores the standardized +100 HP.
-  cb.orbs.push({ x, y, world, life: 600, v: HEAL_AMOUNT })
+  cb.orbs.push({ x, y, world, life: 600, v: 18 })
 }
 
 export function addOrb(x, y, world) {
-  cb.orbs.push({ x, y, world, life: 900, v: HEAL_AMOUNT })
+  cb.orbs.push({ x, y, world, life: 900, v: 22 })
 }
 
 function killEnemy(e, hooks, countKill = true) {
