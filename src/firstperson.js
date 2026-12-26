@@ -10,6 +10,7 @@
    ========================================================================== */
 
 import { applyEffects } from './state.js'
+import { deriveUnlockFlags, prismWingComplete } from './progression.js'
 import {
   ECHO_ITEMS,
   RUNE_ORDER,
@@ -21,6 +22,17 @@ import {
 
 const W = 360
 const H = 224
+// One shared position for the diamond socket: drawing, hit region and prism
+// effects all read these numbers, so a piece can never land off target.
+const SOCKET_POS = Object.freeze({ x: 180, y: 172 })
+const SOCKET_HALF = 18
+const SOCKET_REGION = Object.freeze({
+  id: 'socket',
+  x: SOCKET_POS.x - 68,
+  y: SOCKET_POS.y - 60,
+  w: 136,
+  h: 96
+})
 const VIEWS = ['north', 'east', 'south', 'west']
 const VIEW_NAMES = { north: 'TƯỜNG BẮC', east: 'TƯỜNG ĐÔNG', south: 'TƯỜNG NAM', west: 'TƯỜNG TÂY' }
 const RUNE_VI = { wave: 'SÓNG', eye: 'MẮT', sun: 'MẶT TRỜI', moon: 'TRĂNG' }
@@ -67,7 +79,7 @@ export function fpState(state) {
 }
 
 export function fpSolved(state) {
-  return !!state?.flags?.fpEchoSolved
+  return prismWingComplete(state)
 }
 
 function addItem(state, id) {
@@ -82,6 +94,166 @@ function removeItem(state, id) {
   if (i >= 0) ew.items.splice(i, 1)
   if (ew.selected === id) ew.selected = null
   return i >= 0
+}
+
+/** Pure keypad action for the desk drawer. Opening the drawer gives fp_lens once. */
+export function fpKeypad(state, code) {
+  const r = fpState(state)
+  const entered = String(code)
+  if (r.drawerOpen) {
+    return { ok: true, title: 'NGĂN KÉO', text: 'Ngăn kéo trống không.' }
+  }
+  if (entered === ECHO_CODE) {
+    r.drawerOpen = true
+    addItem(state, 'fp_lens')
+    return {
+      ok: true,
+      title: 'NGĂN KÉO BẬT MỞ',
+      text: 'Chốt số nhả ra một tiếng khô khốc. Trong ngăn kéo chỉ có một mảnh kính vỡ, vẫn còn lạnh như vừa chạm vào nước đá.',
+      sfx: 'unlock'
+    }
+  }
+  return { ok: false, title: 'SAI MÃ', text: 'Chốt số kêu lên một tiếng rồi im bặt. Ba chữ số vẫn tối om.', sfx: 'blocked' }
+}
+
+/**
+ * Pure action for a click inside a close-up of the Observation Room.
+ * Handles: mirror socket (lens -> shard -> solved flag), door runes (gives the
+ * fp_shard memory shard), desk drawer (opens the keypad), painting eye.
+ * Returns { title, text, sfx, solved, keypad } or null when nothing happens.
+ */
+export function fpUse(state, id) {
+  const r = fpState(state)
+  const ew = echoWingState(state)
+
+  if (r.closeup === 'mirror' && id === 'socket') {
+    if (state.flags.fpEchoSolved) {
+      return { title: 'GƯƠNG THỨC GIẤC', text: 'Bạn đã nhìn qua nó. Nó cũng đã nhìn lại bạn.' }
+    }
+    if (!r.lensPlaced) {
+      if (ew.selected === 'fp_lens') {
+        removeItem(state, 'fp_lens')
+        r.lensPlaced = true
+        r.closeup = 'mirror'
+        return {
+          title: 'TRONG GƯƠNG',
+          text: 'Mảnh kính vừa khít hốc hình thoi. Bốn dấu hiệu hiện lên mờ trong gương, xếp thành một hàng: Sóng — Mắt — Mặt trời — Trăng.',
+          sfx: 'unlock',
+          fx: 1
+        }
+      }
+      if (ew.items.includes('fp_lens')) {
+        return {
+          title: 'HỐC HÌNH THOI',
+          text: 'Hốc hình thoi viền đồng, bên trong trống rỗng. Trong túi đồ có một mảnh kính vỡ — hãy chọn nó rồi bấm lại vào hốc.',
+          sfx: 'blocked'
+        }
+      }
+      return {
+        title: 'HỐC HÌNH THOI',
+        text: 'Một hốc nhỏ hình thoi, viền đồng đã xỉn màu. Bên trong trống rỗng.',
+        sfx: 'blocked'
+      }
+    }
+    if (ew.selected === 'fp_shard') {
+      return fpSolve(state)
+    }
+    if (ew.items.includes('fp_shard')) {
+      return {
+        title: 'TRONG GƯƠNG',
+        text: 'Bốn dấu hiệu hiện lên mờ trong gương: Sóng — Mắt — Mặt trời — Trăng. Trong túi đồ có Mảnh ký ức 07 — hãy chọn nó rồi bấm vào hốc hình thoi.',
+        sfx: 'blocked'
+      }
+    }
+    return {
+      title: 'TRONG GƯƠNG',
+      text: 'Bốn dấu hiệu hiện lên mờ trong gương, xếp thành một hàng: Sóng — Mắt — Mặt trời — Trăng. Hốc hình thoi phía dưới vẫn còn trống.'
+    }
+  }
+
+  if (r.closeup === 'door' && id.startsWith('rune:')) {
+    if (r.lockOpen) {
+      return { title: 'CỬA SẮT', text: 'Cửa đã mở. Không còn gì để chạm nữa.' }
+    }
+    const rune = id.slice(5)
+    r.runes.push(rune)
+    const ok = r.runes.every((k, i) => k === RUNE_ORDER[i])
+    if (!ok) {
+      r.runes = []
+      return {
+        title: 'SAI THỨ TỰ',
+        text: `Bạn chạm vào ${RUNE_VI[rune]}. Cả bốn bản khắc tối sầm lại.`,
+        sfx: 'blocked'
+      }
+    }
+    if (r.runes.length >= RUNE_ORDER.length) {
+      r.lockOpen = true
+      addItem(state, 'fp_shard')
+      return {
+        title: 'CỬA SẮT // MỞ',
+        text: 'Bốn bản khắc sáng lên theo đúng thứ tự. Cánh cửa sắt rung lên rồi hé ra. Trong hốc tối bên trong có một mảnh ký ức hình thoi, ấm như hơi người.',
+        sfx: 'unlock'
+      }
+    }
+    return { title: 'ẤN KÝ', text: `Bạn chạm vào ${RUNE_VI[rune]}. Nó lạnh buốt dưới đầu ngón tay.`, sfx: 'open' }
+  }
+
+  if (r.closeup === 'desk' && id === 'drawer') {
+    if (r.drawerOpen) {
+      return { title: 'NGĂN KÉO', text: 'Ngăn kéo trống không, chỉ còn lớp bụi in hình một mảnh kính.' }
+    }
+    return { keypad: true }
+  }
+
+  if (r.closeup === 'painting' && id === 'paint_eye') {
+    if (!r.painted) {
+      r.painted = true
+      applyEffects(state, { stats: { truth: 1 } })
+      return {
+        title: 'SAU HỐC MẮT',
+        text: 'Bạn ấn vào hốc mắt trong tranh. Lớp sơn bong ra, để lộ một dòng chữ viết tay: "Ai nhìn vào gương cũng sẽ bị gương nhìn lại."',
+        sfx: 'data'
+      }
+    }
+    return { title: 'SAU HỐC MẮT', text: 'Dòng chữ vẫn ở đó: "Ai nhìn vào gương cũng sẽ bị gương nhìn lại."' }
+  }
+
+  return null
+}
+
+/** Place the memory shard in the diamond socket and awaken the mirror. */
+function fpSolve(state) {
+  const r = fpState(state)
+  const already = !!(state.flags && state.flags.fpEchoSolved)
+  // Idempotent: an already-awake mirror never consumes another shard.
+  if (already) {
+    r.closeup = 'mirror'
+    return {
+      title: 'GƯƠNG THỨC GIẤC',
+      text: 'Bạn đã nhìn qua nó. Nó cũng đã nhìn lại bạn.'
+    }
+  }
+  removeItem(state, 'fp_shard')
+  r.lensPlaced = true
+  r.closeup = 'mirror'
+  applyEffects(state, {
+    stats: { truth: 1 },
+    flags: {
+      fpEchoSolved: true,
+      prismWingDone: true,
+      prismSolved: true,
+      aldenCorrection: true,
+      knowsEchoOrigin: true
+    }
+  })
+  deriveUnlockFlags(state)
+  return {
+    title: 'GƯƠNG THỨC GIẤC',
+    text: 'Bạn đặt mảnh ký ức vào hốc hình thoi. Mặt gương rạn ra thành những vệt sáng, rồi mở ra một khoảng tối sâu hơn căn phòng.\n\nMột dòng mã hiện lên trên mặt kính: 07-NOVA-PARALLAX.\n\nBốn bức tường khẽ thở. Bạn đã nhìn thấy thứ ECHO giấu sau tất cả.',
+    sfx: 'win',
+    solved: true,
+    fx: 1.5
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -99,7 +271,7 @@ const VIEW_HOTSPOTS = {
 }
 
 const CLOSEUP_HOTSPOTS = {
-  mirror: [{ id: 'socket', x: 120, y: 120, w: 120, h: 84 }],
+  mirror: [SOCKET_REGION],
   door: [
     { id: 'rune:wave', x: 36, y: 82, w: 62, h: 62 },
     { id: 'rune:eye', x: 112, y: 82, w: 62, h: 62 },
@@ -397,7 +569,7 @@ function drawRoomView(c, view, r, flags, frame) {
   c.textBaseline = 'alphabetic'
 }
 
-function drawCloseup(c, id, r, flags, frame) {
+function drawCloseup(c, id, r, flags, frame, extra = {}) {
   rect(c, 0, 0, W, H, PAL.void)
   if (id === 'mirror') {
     bricks(c, 0, 0, W, H, PAL.wall, PAL.wallHi, PAL.wallLo, PAL.mortar)
@@ -429,10 +601,48 @@ function drawCloseup(c, id, r, flags, frame) {
       keys.forEach((k, i) => runeGlyph(c, k, 96 + i * 56, 96, 34, i % 2 ? PAL.purple : PAL.teal))
     }
     c.save()
-    c.translate(180, 172)
+    c.translate(SOCKET_POS.x, SOCKET_POS.y)
+    // Copper bezel around the diamond socket (same centre as the hit region).
+    c.strokeStyle = PAL.trim
+    c.lineWidth = 2
+    c.beginPath()
+    c.arc(0, 0, 28, 0, Math.PI * 2)
+    c.stroke()
+    c.strokeStyle = PAL.trimHi
+    c.lineWidth = 1
+    c.beginPath()
+    c.arc(0, 0, 25, 0, Math.PI * 2)
+    c.stroke()
+    // Drop-target pulse while a compatible prism piece is held in the hand.
+    if (extra.selected === 'fp_shard' && !flags.fpEchoSolved) {
+      const pulse = 0.5 + 0.4 * Math.sin(frame * 0.12)
+      c.strokeStyle = PAL.gold
+      c.globalAlpha = pulse
+      c.lineWidth = 2
+      c.beginPath()
+      c.arc(0, 0, 33 + Math.sin(frame * 0.1) * 2, 0, Math.PI * 2)
+      c.stroke()
+      c.globalAlpha = 1
+    }
     c.rotate(Math.PI / 4)
-    rect(c, -16, -16, 32, 32, r.lensPlaced ? (flags.fpEchoSolved ? PAL.teal : PAL.glassHi) : '#0d131a')
-    rect(c, -11, -11, 22, 22, r.lensPlaced ? PAL.bone : '#2b3a4d')
+    rect(c, -SOCKET_HALF, -SOCKET_HALF, SOCKET_HALF * 2, SOCKET_HALF * 2, r.lensPlaced ? (flags.fpEchoSolved ? PAL.teal : PAL.glassHi) : '#0d131a')
+    if (r.lensPlaced) {
+      // The little prism sits in the socket; it turns white-hot once fused.
+      rect(c, -11, -11, 22, 22, flags.fpEchoSolved ? PAL.bone : '#9fe8ff')
+      rect(c, -5, -5, 10, 10, '#ffffff')
+      if (!flags.fpEchoSolved) {
+        c.strokeStyle = PAL.bone
+        c.lineWidth = 1
+        c.beginPath()
+        c.moveTo(-11, 0)
+        c.lineTo(11, 0)
+        c.moveTo(0, -11)
+        c.lineTo(0, 11)
+        c.stroke()
+      }
+    } else {
+      rect(c, -11, -11, 22, 22, '#2b3a4d')
+    }
     c.restore()
   } else if (id === 'door') {
     bricks(c, 0, 0, W, H, PAL.wall, PAL.wallHi, PAL.wallLo, PAL.mortar)
@@ -481,15 +691,38 @@ function drawCloseup(c, id, r, flags, frame) {
     rect(c, 0, 0, W, H, PAL.void)
   }
   drawEchoDust(c, frame)
-  // small back label
-  c.font = '10px ui-monospace, Consolas, monospace'
-  c.textAlign = 'left'
-  c.textBaseline = 'top'
-  c.fillStyle = 'rgba(0,0,0,0.55)'
-  c.fillRect(6, 6, 78, 14)
-  c.fillStyle = PAL.trimHi
-  c.fillText('[ESC] LÙI', 11, 9)
+  drawPrismFx(c, extra.fx)
   c.textBaseline = 'alphabetic'
+}
+
+/** Lightweight prism resonance particles (rings, flare, glass sparks). */
+function drawPrismFx(c, list) {
+  if (!Array.isArray(list) || !list.length) return
+  c.save()
+  for (const f of list) {
+    const k = Math.max(0, 1 - f.t / f.life)
+    if (f.kind === 'ring') {
+      c.globalAlpha = k * 0.9
+      c.strokeStyle = f.color
+      c.lineWidth = f.w
+      c.beginPath()
+      c.arc(SOCKET_POS.x, SOCKET_POS.y, f.r0 + (f.r1 - f.r0) * (1 - k), 0, Math.PI * 2)
+      c.stroke()
+    } else if (f.kind === 'flash') {
+      c.globalCompositeOperation = 'lighter'
+      c.globalAlpha = k * 0.7
+      c.fillStyle = '#c8f6ff'
+      c.beginPath()
+      c.arc(SOCKET_POS.x, SOCKET_POS.y, 10 + (1 - k) * 46, 0, Math.PI * 2)
+      c.fill()
+      c.globalCompositeOperation = 'source-over'
+    } else if (f.kind === 'dot') {
+      c.globalAlpha = k
+      c.fillStyle = f.color
+      c.fillRect(Math.round(f.x - f.size / 2), Math.round(f.y - f.size / 2), f.size, f.size)
+    }
+  }
+  c.restore()
 }
 
 function drawDoorPropClose(c, r) {
@@ -547,6 +780,51 @@ export function createFirstPerson({ sfx, onChange, onSolve, onExit } = {}) {
   let raf = 0
   let frame = 0
   let currentState = null
+  // Anti-skip: a freshly closed room cannot be re-entered on the same key
+  // repeat / within a short guard window.
+  let closedAt = 0
+  const REOPEN_GUARD_MS = 250
+  const prismFx = []
+  const PRISM_FX_MAX = 80
+
+  function burstPrismFx(strength = 1) {
+    const s = Math.max(0.6, Math.min(2, Number(strength) || 1))
+    prismFx.push({ kind: 'flash', t: 0, life: 16 })
+    prismFx.push({ kind: 'ring', t: 0, life: 26, r0: 8, r1: 78 * s, color: '#7fe3ff', w: 2.5 })
+    prismFx.push({ kind: 'ring', t: 0, life: 34, r0: 4, r1: 58 * s, color: '#ffe66d', w: 1.8 })
+    prismFx.push({ kind: 'ring', t: 0, life: 42, r0: 2, r1: 40 * s, color: '#ffffff', w: 1.4 })
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2 + Math.random() * 0.4
+      const sp = (0.8 + Math.random() * 2.2) * s
+      prismFx.push({
+        kind: 'dot',
+        t: 0,
+        life: 22 + Math.random() * 20,
+        x: SOCKET_POS.x,
+        y: SOCKET_POS.y,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        size: 1.5 + Math.random() * 2,
+        color: i % 2 ? '#7fe3ff' : '#ffe66d'
+      })
+    }
+    if (prismFx.length > PRISM_FX_MAX) prismFx.splice(0, prismFx.length - PRISM_FX_MAX)
+  }
+
+  function updatePrismFx() {
+    for (let i = prismFx.length - 1; i >= 0; i--) {
+      const f = prismFx[i]
+      f.t++
+      if (f.kind === 'dot') {
+        f.x += f.vx
+        f.y += f.vy
+        f.vx *= 0.93
+        f.vy *= 0.93
+        f.vy += 0.02
+      }
+      if (f.t >= f.life) prismFx.splice(i, 1)
+    }
+  }
 
   function state() {
     return currentState
@@ -589,13 +867,15 @@ export function createFirstPerson({ sfx, onChange, onSolve, onExit } = {}) {
     if (!st || !itemsEl) return
     const ew = echoWingState(st)
     const slots = []
-    for (let i = 0; i < 9; i++) {
+    const slotCount = Math.max(9, ew.items.length)
+    for (let i = 0; i < slotCount; i++) {
       const id = ew.items[i]
       if (!id) {
         slots.push(`<div class="echo-slot empty"><span class="slot-key">${i + 1}</span></div>`)
         continue
       }
       const it = ECHO_ITEMS[id]
+      if (!it) continue
       slots.push(
         `<button type="button" class="echo-slot ${ew.selected === id ? 'sel' : ''}" data-fp-item="${id}" title="${escapeHtml(it.viDesc)}" style="--item-color:${it.color}">
           <span class="slot-key">${i + 1}</span>
@@ -618,6 +898,15 @@ export function createFirstPerson({ sfx, onChange, onSolve, onExit } = {}) {
       const combo = echoCombine(st, ew.selected, id)
       if (combo) {
         setMsg(combo.title, combo.text, combo.sfx)
+        if (combo.fx) burstPrismFx(combo.fx)
+        if (combo.solved) {
+          playSfx('prism')
+          try {
+            onSolve?.()
+          } catch {
+            /* listener errors must not break the overlay */
+          }
+        }
         afterChange()
         return
       }
@@ -647,22 +936,9 @@ export function createFirstPerson({ sfx, onChange, onSolve, onExit } = {}) {
   function submitKeypad() {
     const st = state()
     if (!st) return
-    const r = fpState(st)
-    const entered = String(kpValue)
+    const res = fpKeypad(st, kpValue)
     closeKeypad()
-    if (r.drawerOpen) {
-      setMsg('NGĂN KÉO', 'Ngăn kéo trống không.')
-    } else if (entered === ECHO_CODE) {
-      r.drawerOpen = true
-      addItem(st, 'fp_lens')
-      setMsg(
-        'NGĂN KÉO BẬT MỞ',
-        'Chốt số nhả ra một tiếng khô khốc. Trong ngăn kéo chỉ có một mảnh kính vỡ, vẫn còn lạnh như vừa chạm vào nước đá.',
-        'unlock'
-      )
-    } else {
-      setMsg('SAI MÃ', 'Chốt số kêu lên một tiếng rồi im bặt. Ba chữ số vẫn tối om.', 'blocked')
-    }
+    setMsg(res.title, res.text, res.sfx)
     afterChange()
   }
 
@@ -748,136 +1024,31 @@ export function createFirstPerson({ sfx, onChange, onSolve, onExit } = {}) {
     afterChange()
   }
 
-  function solvePuzzle() {
+  function clickHotspot(id) {
     const st = state()
     if (!st) return
     const r = fpState(st)
-    removeItem(st, 'fp_shard')
-    const already = !!(st.flags && st.flags.fpEchoSolved)
-    if (!already) {
-      applyEffects(st, {
-        stats: { truth: 1 },
-        flags: {
-          fpEchoSolved: true,
-          aldenCorrection: true,
-          knowsEchoOrigin: true
-        }
-      })
+    if (!r.closeup) {
+      openCloseup(id)
+      return
+    }
+    const res = fpUse(st, id)
+    if (!res) return
+    if (res.keypad) {
+      openKeypad()
+      return
+    }
+    setMsg(res.title, res.text, res.sfx)
+    if (res.fx) burstPrismFx(res.fx)
+    if (res.solved) {
+      playSfx('prism')
       try {
         onSolve?.()
       } catch {
         /* listener errors must not break the overlay */
       }
     }
-    setMsg(
-      'GƯƠNG THỨC GIẤC',
-      'Bạn đặt mảnh ký ức vào hốc hình thoi. Mặt gương rạn ra thành những vệt sáng, rồi mở ra một khoảng tối sâu hơn căn phòng.\\n\\nMột dòng mã hiện lên trên mặt kính: 07-NOVA-PARALLAX.\\n\\nBốn bức tường khẽ thở. Bạn đã nhìn thấy thứ ECHO giấu sau tất cả.',
-      'win'
-    )
-    r.closeup = 'mirror'
     afterChange()
-  }
-
-  function clickHotspot(id) {
-    const st = state()
-    if (!st) return
-    const r = fpState(st)
-    const ew = echoWingState(st)
-
-    if (!r.closeup) {
-      openCloseup(id)
-      return
-    }
-
-    if (r.closeup === 'mirror' && id === 'socket') {
-      if (st.flags.fpEchoSolved) {
-        setMsg('GƯƠNG THỨC GIẤC', 'Bạn đã nhìn qua nó. Nó cũng đã nhìn lại bạn.')
-        return
-      }
-      if (!r.lensPlaced) {
-        if (ew.selected === 'fp_lens' || ew.items.includes('fp_lens') && ew.selected === 'fp_lens') {
-          removeItem(st, 'fp_lens')
-          r.lensPlaced = true
-          playSfx('unlock')
-          setMsg(
-            'TRONG GƯƠNG',
-            'Mảnh kính vừa khít hốc hình thoi. Bốn dấu hiệu hiện lên mờ trong gương, xếp thành một hàng: Sóng — Mắt — Mặt trời — Trăng.'
-          )
-          afterChange()
-          return
-        }
-        setMsg('HỐC HÌNH THOI', 'Một hốc nhỏ hình thoi, viền đồng đã xỉn màu. Bên trong trống rỗng.')
-        afterChange()
-        return
-      }
-      if (ew.selected === 'fp_shard' || ew.items.includes('fp_shard') && ew.selected === 'fp_shard') {
-        solvePuzzle()
-        return
-      }
-      setMsg(
-        'TRONG GƯƠNG',
-        'Bốn dấu hiệu hiện lên mờ trong gương, xếp thành một hàng: Sóng — Mắt — Mặt trời — Trăng.'
-      )
-      afterChange()
-      return
-    }
-
-    if (r.closeup === 'door' && id.startsWith('rune:')) {
-      if (r.lockOpen) {
-        setMsg('CỬA SẮT', 'Cửa đã mở. Không còn gì để chạm nữa.')
-        return
-      }
-      const rune = id.slice(5)
-      r.runes.push(rune)
-      const ok = r.runes.every((k, i) => k === RUNE_ORDER[i])
-      if (!ok) {
-        r.runes = []
-        playSfx('blocked')
-        setMsg('SAI THỨ TỰ', `Bạn chạm vào ${RUNE_VI[rune]}. Cả bốn bản khắc tối sầm lại.`)
-        afterChange()
-        return
-      }
-      if (r.runes.length >= RUNE_ORDER.length) {
-        r.lockOpen = true
-        addItem(st, 'fp_shard')
-        playSfx('unlock')
-        setMsg(
-          'CỬA SẮT // MỞ',
-          'Bốn bản khắc sáng lên theo đúng thứ tự. Cánh cửa sắt rung lên rồi hé ra. Trong hốc tối bên trong có một mảnh ký ức hình thoi, ấm như hơi người.',
-          null
-        )
-      } else {
-        playSfx('open')
-        setMsg('ẤN KÝ', `Bạn chạm vào ${RUNE_VI[rune]}. Nó lạnh buốt dưới đầu ngón tay.`)
-      }
-      afterChange()
-      return
-    }
-
-    if (r.closeup === 'desk' && id === 'drawer') {
-      if (r.drawerOpen) {
-        setMsg('NGĂN KÉO', 'Ngăn kéo trống không, chỉ còn lớp bụi in hình một mảnh kính.')
-      } else {
-        openKeypad()
-      }
-      return
-    }
-
-    if (r.closeup === 'painting' && id === 'paint_eye') {
-      if (!r.painted) {
-        r.painted = true
-        applyEffects(st, { stats: { truth: 1 } })
-        setMsg(
-          'SAU HỐC MẮT',
-          'Bạn ấn vào hốc mắt trong tranh. Lớp sơn bong ra, để lộ một dòng chữ viết tay: "Ai nhìn vào gương cũng sẽ bị gương nhìn lại."',
-          'data'
-        )
-        afterChange()
-      } else {
-        setMsg('SAU HỐC MẮT', 'Dòng chữ vẫn ở đó: "Ai nhìn vào gương cũng sẽ bị gương nhìn lại."')
-      }
-      return
-    }
   }
 
   function clickScene(ev) {
@@ -912,12 +1083,15 @@ export function createFirstPerson({ sfx, onChange, onSolve, onExit } = {}) {
   function frameTick() {
     if (!open) return
     frame++
+    updatePrismFx()
     const st = state()
     if (st) {
       c.imageSmoothingEnabled = false
       const r = fpState(st)
-      if (r.closeup) drawCloseup(c, r.closeup, r, st.flags, frame)
-      else drawRoomView(c, r.view, r, st.flags, frame)
+      if (r.closeup) {
+        const ew = echoWingState(st)
+        drawCloseup(c, r.closeup, r, st.flags, frame, { selected: ew.selected, fx: prismFx })
+      } else drawRoomView(c, r.view, r, st.flags, frame)
     }
     raf = requestAnimationFrame(frameTick)
   }
@@ -928,9 +1102,11 @@ export function createFirstPerson({ sfx, onChange, onSolve, onExit } = {}) {
 
   function openWing() {
     if (open || !state()) return
+    if (Date.now() - closedAt < REOPEN_GUARD_MS) return
     open = true
     hoverId = null
     keypadOpen = false
+    prismFx.length = 0
     keypadEl?.classList.add('hidden')
     root.classList.remove('hidden')
     const st = state()
@@ -949,9 +1125,18 @@ export function createFirstPerson({ sfx, onChange, onSolve, onExit } = {}) {
   function closeWing() {
     if (!open) return
     open = false
+    closedAt = Date.now()
     cancelAnimationFrame(raf)
     root.classList.add('hidden')
     closeKeypad()
+    hoverId = null
+    // Leaving the wing always closes the active close-up so the main map is
+    // restored in a clean state and prism fusion cannot leak outside.
+    const st = state()
+    if (st) {
+      const r = fpState(st)
+      r.closeup = null
+    }
     try {
       onChange?.()
     } catch {
@@ -1031,7 +1216,8 @@ export function createFirstPerson({ sfx, onChange, onSolve, onExit } = {}) {
   })
   closeBtn?.addEventListener('click', e => {
     e.currentTarget.blur()
-    closeWing()
+    // Same order as ESC: close keypad -> close-up -> exit the wing.
+    back()
   })
 
   keypadEl?.querySelectorAll('[data-fk]').forEach(btn => {

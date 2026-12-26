@@ -390,11 +390,25 @@ function roundRectPath(ctx, x, y, w, h, r) {
 }
 
 function label(ctx, text, x, y, color, size = 9, weight = '') {
+  if (!text) return
+  // Keep every room label inside the playfield and give it a dark badge so
+  // it never blends into walls, beams or other text.
+  const cx = Math.max(30, Math.min(RIFT_W - 30, x))
+  const cy = Math.max(46, Math.min(RIFT_H - 30, y))
+  ctx.save()
   ctx.font = `${weight} ${size}px ui-monospace, Consolas, monospace`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
+  const tw = ctx.measureText(text).width + 9
+  ctx.fillStyle = 'rgba(5,8,15,0.84)'
+  roundRectPath(ctx, cx - tw / 2, cy - size * 0.72 - 1.5, tw, size * 1.44 + 3, 3)
+  ctx.fill()
+  ctx.strokeStyle = 'rgba(201,163,90,0.4)'
+  ctx.lineWidth = 0.8
+  ctx.stroke()
   ctx.fillStyle = color
-  ctx.fillText(text, x, y)
+  ctx.fillText(text, cx, cy + 0.5)
+  ctx.restore()
 }
 
 function drawRoom(ctx, wi, frame, glow) {
@@ -521,7 +535,7 @@ function drawRoom(ctx, wi, frame, glow) {
         ctx.arc(cx, l.y + l.h, 4, 0, Math.PI * 2)
       }
       ctx.fill()
-      if (l.label) label(ctx, l.label, horiz ? l.x + l.w / 2 : l.x + 14, horiz ? l.y - 8 : l.y + 12, '#ff9db0', 8, 'bold')
+      if (l.label) label(ctx, l.label, horiz ? l.x + l.w / 2 : l.x + 28, horiz ? l.y - 10 : l.y + 16, '#ff9db0', 8, 'bold')
     } else {
       ctx.save()
       ctx.strokeStyle = 'rgba(255,82,104,0.28)'
@@ -703,7 +717,11 @@ function drawRiftPlayer(ctx, p, frame, glow, room) {
     downed: false,
     atkT: 0,
     dashT: 0,
-    shotT: 0
+    shotT: 0,
+    aim: p.facing < 0 ? { x: -1, y: 0 } : { x: 1, y: 0 },
+    charge: 0,
+    skillT: 0,
+    ghosts: []
   }
   // Sprite (drawHero paints its own shadow)
   ctx.save()
@@ -735,54 +753,53 @@ function drawRiftHud(ctx, coop, frame) {
   const room = rift.room
   ctx.save()
   ctx.textBaseline = 'middle'
+
+  // Top strip (above the room plate): player + HP line, never on the wall.
+  ctx.font = 'bold 11px ui-monospace, Consolas, monospace'
   if (coop) {
     const p1 = rift.players.find(p => p.id === 0)
     const p2 = rift.players.find(p => p.id === 1)
     ctx.textAlign = 'left'
-    ctx.font = 'bold 12px ui-monospace, Consolas, monospace'
     ctx.fillStyle = '#40e0d0'
-    ctx.fillText(`P1 // ${p1?.name || ''}  —  WORLD A`, 22, 26)
+    ctx.fillText(`P1 // ${p1?.name || ''}  —  WORLD A  ·  HP ${Math.round(p1?.hp ?? 100)}`, 16, 15)
+    ctx.textAlign = 'right'
     ctx.fillStyle = '#d78aff'
-    ctx.fillText(`P2 // ${p2?.name || ''}  —  WORLD B`, 472, 26)
-    ctx.fillStyle = 'rgba(64,224,208,0.16)'
-    ctx.fillText(`HP ${Math.round(p1?.hp ?? 100)}`, 360, 26)
-    ctx.fillStyle = 'rgba(215,138,255,0.2)'
-    ctx.fillText(`HP ${Math.round(p2?.hp ?? 100)}`, 810, 26)
+    ctx.fillText(`P2 // ${p2?.name || ''}  —  WORLD B  ·  HP ${Math.round(p2?.hp ?? 100)}`, 884, 15)
   } else {
     const p = rift.players[0]
     const world = room.worlds[p?.wi ?? 0]
     ctx.textAlign = 'center'
-    ctx.font = 'bold 12px ui-monospace, Consolas, monospace'
     ctx.fillStyle = world?.glow || '#40e0d0'
-    ctx.fillText(`${p?.name || ''}  —  ${world?.name || 'WORLD A'}  ·  HP ${Math.round(p?.hp ?? 100)}`, 450, 30)
+    ctx.fillText(`${p?.name || ''}  —  ${world?.name || 'WORLD A'}  ·  HP ${Math.round(p?.hp ?? 100)}`, 450, 15)
   }
 
+  // Bottom strip (below the room plate): objective and key hints.
   const objective = game.collected
     ? t(coop ? 'rift.objExitCoop' : 'rift.objExitSolo')
     : t(coop ? 'rift.objCoreCoop' : 'rift.objCoreSolo')
   ctx.textAlign = 'center'
   ctx.font = 'bold 11px ui-monospace, Consolas, monospace'
   ctx.fillStyle = game.collected ? '#54e38e' : '#ffe66d'
-  ctx.fillText(objective, 450, 534)
+  ctx.fillText(objective, 450, 527)
 
   ctx.font = '10px ui-monospace, Consolas, monospace'
   ctx.fillStyle = '#8aa2b3'
   const keysLine = t(coop ? 'rift.keysCoop' : 'rift.keysSolo')
-  ctx.fillText(keysLine, 450, 551)
+  ctx.fillText(keysLine, 450, 547)
 
   if (rift.msgT > 0 && rift.msg) {
     const alpha = Math.min(1, rift.msgT / 30)
     ctx.font = 'bold 11px ui-monospace, Consolas, monospace'
     const tw = ctx.measureText(rift.msg).width + 24
     ctx.fillStyle = `rgba(5,8,15,${0.8 * alpha})`
-    roundRectPath(ctx, 450 - tw / 2, 296, tw, 24, 5)
+    roundRectPath(ctx, 450 - tw / 2, 250, tw, 24, 5)
     ctx.fill()
     ctx.strokeStyle = `rgba(255,230,109,${0.6 * alpha})`
     ctx.lineWidth = 1
-    roundRectPath(ctx, 450 - tw / 2, 296, tw, 24, 5)
+    roundRectPath(ctx, 450 - tw / 2, 250, tw, 24, 5)
     ctx.stroke()
     ctx.fillStyle = `rgba(255,240,180,${alpha})`
-    ctx.fillText(rift.msg, 450, 308.5)
+    ctx.fillText(rift.msg, 450, 262.5)
   }
   ctx.restore()
 }
@@ -819,7 +836,10 @@ export function drawRift(ctx, frame = 0) {
     pg.addColorStop(1, '#04070d')
     ctx.fillStyle = pg
     ctx.fillRect(panel.px, 0, panel.pw, 560)
-    ctx.translate(ox, 22)
+    // Leave clean strips above and below the room for the HP / objective HUD.
+    const SC = 0.92
+    ctx.translate(ox + (RIFT_W * (1 - SC)) / 2, 30)
+    ctx.scale(SC, SC)
     drawRoom(ctx, wi, frame, glow)
     if (panel.player) drawRiftPlayer(ctx, panel.player, frame, glow, rift.room)
     ctx.restore()

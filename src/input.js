@@ -12,11 +12,11 @@
 export const KEYMAP = [
   {
     up: 'w', down: 's', left: 'a', right: 'd',
-    attack: ' ', dash: 'shift', interact: 'f', shift: 'e'
+    attack: ' ', dash: 'shift', interact: 'f', shift: 'e', awaken: 'q'
   },
   {
     up: 'arrowup', down: 'arrowdown', left: 'arrowleft', right: 'arrowright',
-    attack: '.', dash: '/', interact: ',', shift: ';'
+    attack: '.', dash: '/', interact: ',', shift: ';', awaken: 'q'
   }
 ]
 
@@ -29,7 +29,7 @@ const prev = [{}, {}]
 
 const BLOCK_DEFAULT = new Set([
   'w', 'a', 's', 'd', ' ', 'shift', 'enter',
-  'arrowup', 'arrowdown', 'arrowleft', 'arrowright', '/', ',', '.', ';', "'"
+  'arrowup', 'arrowdown', 'arrowleft', 'arrowright', '/', ',', '.', ';', "'", 'q'
 ])
 
 export function shouldPreventDefault(key) {
@@ -80,6 +80,12 @@ export function padConnected(index) {
 }
 
 // Called once per fixed step. Returns an array of intents (index = player).
+export const AWAKEN_KEY = 'q'
+
+// True-key trigger for True Awakening (Effect 2). P1 holds Q to build up
+// the cinematic; it does not conflict with existing movement/attack keys.
+// (P2 has no equivalent key in this build.)
+
 export function readIntents(count) {
   const out = []
 
@@ -92,7 +98,8 @@ export function readIntents(count) {
       attack: !!keys[m.attack],
       dash: !!keys[m.dash],
       interact: !!keys[m.interact],
-      shift: !!keys[m.shift]
+      shift: !!keys[m.shift],
+      awaken: !!keys[m.awaken]
     }
 
     let pad = null
@@ -111,6 +118,14 @@ export function readIntents(count) {
       down.dash = down.dash || pad.dash
       down.interact = down.interact || pad.interact
       down.shift = down.shift || pad.shift
+      // Q (Effect 2 / True Awakening) — built into intents, edge-triggered.
+      down.awaken = !!keys[AWAKEN_KEY] || !!pad.awaken
+    }
+
+    // P1's Q key: hold to build True Awakening run; P2 has no awaken key.
+    if (i === 0) {
+      const m0 = KEYMAP[0]
+      down.awaken = !!keys[m0.awaken] || !!tapped[m0.awaken] || down.awaken
     }
 
     const was = prev[i]
@@ -121,7 +136,8 @@ export function readIntents(count) {
       dash: (down.dash && !was.dash) || !!tapped[m.dash],
       interact: (down.interact && !was.interact) || !!tapped[m.interact],
       interactHeld: down.interact,
-      shift: (down.shift && !was.shift) || !!tapped[m.shift]
+      shift: (down.shift && !was.shift) || !!tapped[m.shift],
+      awaken: (down.awaken && !was.awaken) || !!tapped[m.awaken]
     })
 
     prev[i] = down

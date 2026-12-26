@@ -216,6 +216,38 @@ function buildHumanSheet(pal, opts = {}) {
     armF: { dx: 3, dy: 4 },
     armB: { dx: -3, dy: 4 }
   })
+  // Attack poses: a light cut, a rising reverse cut and a heavy finisher
+  // stance each get their own silhouette so combat reads at a glance.
+  const attack1 = frame({
+    ...base,
+    legF: { dx: 3, lift: 0 },
+    legB: { dx: -2, lift: 0 },
+    armF: { dx: 6, dy: 4 },
+    armB: { dx: -3, dy: 6 }
+  })
+  const attack2 = frame({
+    ...base,
+    bob: true,
+    legF: { dx: 2, lift: 0 },
+    legB: { dx: -3, lift: 0 },
+    armF: { dx: 6, dy: 1 },
+    armB: { dx: -2, dy: 5 }
+  })
+  const attack3 = frame({
+    ...base,
+    bob: true,
+    legF: { dx: 4, lift: 0 },
+    legB: { dx: -4, lift: 0 },
+    armF: { dx: 7, dy: 2 },
+    armB: { dx: -4, dy: 5 }
+  })
+  const shoot = frame({
+    ...base,
+    legF: { dx: 2, lift: 0 },
+    legB: { dx: -2, lift: 0 },
+    armF: { dx: 6, dy: 4 },
+    armB: { dx: 1, dy: 7 }
+  })
   const hurtPal = {
     ...pal,
     C: C.red,
@@ -232,6 +264,10 @@ function buildHumanSheet(pal, opts = {}) {
       idle: { frames: [idleA, idleB, idleBlink, idleB], fps: 2.2 },
       run: { frames: run, fps: 14 },
       interact: { frames: [interactA, interactB], fps: 6 },
+      attack1: { frames: [attack1, attack1], fps: 1 },
+      attack2: { frames: [attack2], fps: 1 },
+      attack3: { frames: [attack3], fps: 1 },
+      shoot: { frames: [shoot], fps: 1 },
       shift: { frames: [shiftA, shiftB], fps: 14 },
       hurt: { frames: [hurt], fps: 1, palette: hurtPal }
     }

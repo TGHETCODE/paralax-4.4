@@ -1,4 +1,6 @@
 import './style.css'
+import './redesign.css'
+import './overhaul.css'
 
 import {
   game,
@@ -16,6 +18,7 @@ import {
   loadArchive,
   saveArchive,
   unlockEnding,
+  archiveMarks,
   writeCheckpoint,
   loadCheckpoint,
   clearCheckpoint
@@ -23,6 +26,8 @@ import {
 import { levels, levelIndexFor } from './levels.js'
 import {
   echoWingComplete,
+  prismWingComplete,
+  deriveUnlockFlags,
   sanitizeStateForLevel,
   expectedGateOpen,
   syncGateOpen,
@@ -61,7 +66,9 @@ import {
   rise,
   floater,
   shake,
-  flash
+  flash,
+  ember,
+  smoke
 } from './fx.js'
 import { pz, initPuzzles, updatePuzzles, useHeal } from './puzzle.js'
 import {
@@ -74,11 +81,33 @@ import {
   findDownedPlayer,
   releaseEnemy,
   healPlayers,
+  HEAL_AMOUNT,
   addOrb,
+  damageEnemy,
   PLAYER_MAX_HP
 } from './combat.js'
 import {
-  keys,
+  updateLastStandFlag,
+  updateAwakenBurstFlag,
+  lastStandSwingMul,
+  awakenCanTrigger,
+  awakenStartCinematic,
+  awakenAdvanceCinematic,
+  awakenCombatExpiration,
+  awakenSwingMul,
+  anyAwakenCinematic,
+  anyAwakenActive,
+  jailerStartExecution,
+  jailerAdvance,
+  jailerDone,
+  jailerFinalize,
+  jailerNeedsDimensionalCollapse,
+  jailerPhaseOf,
+  syncAwakenStateToGameState
+} from './ascension.js'
+import { isHardcore, hcBossStageLabel, hcBossEnraged } from './hardcore.js'
+import { prisonBarrierActive } from './jailer.js'
+import { keys,
   tapped,
   readIntents,
   releaseAll,
@@ -91,6 +120,7 @@ import {
   drawEnemy,
   drawGhost,
   drawBullet,
+  drawBeams,
   drawOrb,
   drawSlashes,
   drawTelegraphs,
@@ -99,15 +129,29 @@ import {
   drawDoor,
   drawCrystal,
   drawHealStation,
-  drawReviveRing
+  drawReviveRing,
+  drawLastStandPulse,
+  drawAwakeningOverlay,
+  drawJailerExecution,
+  drawLastStandScreen,
+  drawJailerVictoryLayer,
+  drawDimensionalPrison
 } from './entities.js'
-import { shellHTML, archiveHTML, historyHTML, fillNames, bondProfileHTML } from './ui.js'
+import { shellHTML, archiveHTML, historyHTML, fillNames, bondProfileHTML, levelsHTML } from './ui.js'
+import {
+  isAdminCode,
+  loadClearedLevels,
+  saveClearedLevels,
+  markLevelCleared,
+  levelStatusList
+} from './levelProgress.js'
 import { npcFrame, HERO_FRAME_W, HERO_FRAME_H } from './heroSprites.js'
 import { createEchoWing } from './escape.js'
 import { createFirstPerson } from './firstperson.js'
 import { rift, initRift, updateRift, drawRift, syncRiftCoop } from './puzzles.js'
 import { settings, saveSettings, t, applyI18n, applyBodySettings, rpgDetail } from './settings.js'
-import {
+import { resetShiftClock, canShift, tryShift, cooldownRemaining, shiftBlockReason, prisonSealOn, prisonSealOff, prisonActive } from './dimension.js'
+import { 
   brickWall,
   drawArenaBackdrop,
   drawTorchFlame,
@@ -143,14 +187,47 @@ const playersHud = document.querySelector('#players-hud')
 const bossBar = document.querySelector('#boss-bar')
 const bossName = document.querySelector('#boss-name')
 const bossFill = document.querySelector('#boss-fill')
+const bossArmor = document.querySelector('#boss-armor')
+const bossArmorNum = document.querySelector('#boss-armor-num')
+const bossArmorFill = document.querySelector('#boss-armor-fill')
 const footerEl = document.querySelector('#footer')
 const coopBtn = document.querySelector('#btn-coop')
 const menuEl = document.querySelector('#menu')
+// The redesigned main menu is a full-screen layer: lift it out of <main> (which
+// uses layout containment) so `position: fixed` covers the whole viewport.
+if (menuEl && menuEl.parentElement !== document.body) document.body.appendChild(menuEl)
 const gameoverEl = document.querySelector('#gameover')
 const menuContinue = document.querySelector('#menu-continue')
 const meta = loadArchive()
 const nameP1Input = document.querySelector('#name-p1')
 const nameP2Input = document.querySelector('#name-p2')
+
+// Level progress lives in its own storage key. The admin unlock is only kept
+// in memory: closing or reloading the game clears it again.
+let clearedLevels = loadClearedLevels(levels.map(l => l.sectorId))
+let adminUnlocked = false
+let sceneFade = 0
+// Progress snapshot from before an admin-only jump (memory only). While it is
+// set, saves keep the pre-jump progress so the code unlock cannot leak into
+// the next session; cleared levels are still stored normally.
+let adminJumpBase = null
+
+function markSectorCleared(sectorId) {
+  if (markLevelCleared(clearedLevels, sectorId, levels)) saveClearedLevels(clearedLevels)
+}
+
+function writeGameSave(state) {
+  // Single source of truth: sync Echo/Prism unlock flags before every write.
+  deriveUnlockFlags(state)
+  if (!adminJumpBase) return writeSave(state)
+  const live = state.progress
+  state.progress = { ...adminJumpBase }
+  try {
+    return writeSave(state)
+  } finally {
+    state.progress = live
+  }
+}
 
 
 /* ------------------------------------------------------------------ */
@@ -190,7 +267,8 @@ function showToast(text, ms = 2200) {
 }
 
 function updateArchiveUI() {
-  archiveCount.textContent = `${meta.endings.length}/${ENDING_ORDER.length}`
+  const unlocked = ENDING_ORDER.filter(id => meta.endings.includes(id)).length
+  archiveCount.textContent = `${unlocked}/${ENDING_ORDER.length}`
 }
 
 function updateSoundLabel() {
@@ -221,6 +299,13 @@ let coreHintTimer = 0
 let shiftEffect = 0
 let newRecord = false
 let lastTime = performance.now()
+let shiftBlockedByPrison = false
+let shiftBlockedByCooldown = false
+let lastShiftFeedbackFrame = 0
+// Anti-skip: frames during which the Echo Wing / Prism Wing gates ignore
+// interaction spam right after an overlay opens or closes.
+let wingGateCooldown = 0
+let hudLastActiveFrame = 0
 let ds = null
 let cs = null
 let echoWing = null
@@ -230,6 +315,9 @@ let gameOverTimer = 0
 let gameOverShown = false
 let soundText = null
 let loadedFromSave = false
+// Bumped on every level load / checkpoint restore so stale timers from the
+// previous run can never fire into the new one.
+let runToken = 0
 
 const STEP = 1000 / 60
 const levelTimes = []
@@ -248,6 +336,21 @@ const vignette = (() => {
   const r = g.createRadialGradient(450, 280, 220, 450, 280, 620)
   r.addColorStop(0, 'rgba(0,0,0,0)')
   r.addColorStop(1, 'rgba(0,0,0,0.62)')
+  g.fillStyle = r
+  g.fillRect(0, 0, 900, 560)
+  return c
+})()
+
+// Cached dark-purple edge vignette shown while the Warden is in its 1.4x form.
+const bossVignette = (() => {
+  const c = document.createElement('canvas')
+  c.width = 900
+  c.height = 560
+  const g = c.getContext('2d')
+  const r = g.createRadialGradient(450, 290, 150, 450, 280, 560)
+  r.addColorStop(0, 'rgba(0,0,0,0)')
+  r.addColorStop(0.62, 'rgba(70,14,110,0.18)')
+  r.addColorStop(1, 'rgba(120,18,60,0.62)')
   g.fillStyle = r
   g.fillRect(0, 0, 900, 560)
   return c
@@ -286,12 +389,56 @@ function buildPlayersHud() {
           <span class="ph-hp">100</span>
         </div>
         <div class="ph-bar"><i></i></div>
+        <div class="ph-awaken"><i class="ph-awaken-fill"></i></div>
         <div class="ph-dash"><i></i></div>
       </div>`
       )
       .join('') +
     '<div class="ph-stats" id="ph-stats"></div>'
   hudSig = ''
+}
+
+let lastShiftState = ''
+function updateShiftHud() {
+  const now = performance.now()
+  const rem = cooldownRemaining(now)
+  const reason = shiftBlockReason(now)
+  const shiftEl = document.querySelector('#shift-cooldown')
+  const shiftIcon = document.querySelector('#shift-cooldown-icon')
+  const shiftState = document.querySelector('#shift-cooldown-state')
+  if (!shiftEl) return
+  if (prisonActive()) {
+    shiftEl.classList.add('prison')
+    shiftEl.classList.remove('cooldown')
+    shiftEl.title = t('shift.prisonSealed')
+    if (shiftIcon) shiftIcon.style.setProperty('--cf', '0')
+    if (shiftState) shiftState.textContent = t('shift.sealed')
+  } else if (reason === 'cooldown') {
+    shiftEl.classList.add('cooldown')
+    shiftEl.classList.remove('prison')
+    shiftEl.title = t('shift.cooldownTip')
+    if (shiftIcon) shiftIcon.style.setProperty('--cf', String(1 - rem))
+    if (shiftState) shiftState.textContent = (rem * 1).toFixed(1) + 's'
+  } else {
+    shiftEl.classList.remove('cooldown', 'prison')
+    shiftEl.title = t('shift.readyTip')
+    if (shiftIcon) shiftIcon.style.setProperty('--cf', '0')
+    if (shiftState) shiftState.textContent = t('shift.ready')
+  }
+  const bossForWarn = cb.boss
+  const warning = document.querySelector('#boss-warning')
+  if (warning) {
+    const charging = bossForWarn && !bossForWarn.dead && bossForWarn.state === 'prisonCharge'
+    const prisonOn = prisonActive() || !!(bossForWarn && !bossForWarn.dead && bossForWarn.prisonActive)
+    warning.classList.toggle('hidden', !charging && !prisonOn)
+    warning.classList.toggle('charging', !!charging && !prisonOn)
+    warning.classList.toggle('active', prisonOn)
+    const wt = document.querySelector('#boss-warning-title')
+    const ws = document.querySelector('#boss-warning-sub')
+    if (wt) wt.textContent = prisonOn ? t('boss.warningTitle') : t('boss.chargingTitle')
+    if (ws) ws.textContent = prisonOn ? t('boss.warningSub') : t('boss.chargingSub')
+    lastShiftState = prisonOn ? 'prison' : reason
+  }
 }
 
 function updatePlayersHud() {
@@ -311,6 +458,15 @@ function updatePlayersHud() {
       el.querySelector('.ph-hp').textContent = p.lost ? t('hud.lost') : p.downed ? t('hud.down') : Math.ceil(p.hp)
       el.classList.toggle('down', p.downed || p.lost)
       el.classList.toggle('low', !p.downed && p.hp <= 30)
+      // Effect 1: Last Stand state class for the HUD panel.
+      el.classList.toggle('last-stand', !!p.lastStand)
+      // Effect 2: Awakening charge / active indicators.
+      const chargePct = p.awakenCharge > 0 ? Math.round((p.awakenCharge / 100) * 100) : 0
+      const cEl = el.querySelector('.ph-awaken-fill')
+      if (cEl) cEl.style.width = chargePct + '%'
+      el.classList.toggle('awakened', !!p.awakenActive || !!p.awakenCinematic)
+      // Effect 5: Awakening Burst (HP < 30%).
+      el.classList.toggle('burst', !!p.awakenBurst && !p.downed && !p.lost)
     }
     const stats = playersHud.querySelector('#ph-stats')
     stats.innerHTML =
@@ -327,11 +483,35 @@ function updatePlayersHud() {
   const boss = cb.boss
   if (boss && !boss.dead) {
     bossBar.classList.remove('hidden')
-    bossName.textContent = boss.name + (boss.invuln ? '  //  ' + t('hud.invuln') : '')
+    const darkForm = (boss.formScale || 1) > 1
+    bossName.textContent =
+      boss.name +
+      (darkForm ? '  //  DẠNG BÓNG TỐI' : '') +
+      (boss.invuln ? '  //  ' + t('hud.invuln') : '')
     bossFill.style.width = Math.max(0, (boss.hp / boss.maxHp) * 100) + '%'
     bossBar.classList.toggle('shielded', !!boss.invuln)
+    bossBar.classList.toggle('dark-form', darkForm)
+    const phaseEl = document.querySelector('#boss-phase')
+    if (phaseEl) {
+      const label = boss.type === 'warden' ? hcBossStageLabel(boss) : 'BOSS'
+      phaseEl.textContent = (isHardcore() ? 'HARDCORE // ' : '') + label + (!!boss.prisonActive || boss.state === 'prisonCharge' ? '  //  DIMENSIONAL PRISON' : '')
+    }
+    bossBar.classList.toggle('prison', !!(boss.prisonActive || boss.state === 'prisonCharge'))
+    bossBar.classList.toggle('hc', isHardcore())
+    bossBar.classList.toggle('enraged', isHardcore() && (!!boss.enrage || hcBossEnraged(boss)))
+
+    // Virtual armor bar: a separate gauge under the real HP bar. It only
+    // appears while the armor has points and is never mixed into HP.
+    const hasArmor = boss.armorMax > 0 && boss.armor > 0
+    bossArmor?.classList.toggle('hidden', !hasArmor)
+    if (hasArmor) {
+      const pct = Math.max(0, Math.min(100, (boss.armor / boss.armorMax) * 100))
+      if (bossArmorFill) bossArmorFill.style.width = pct + '%'
+      if (bossArmorNum) bossArmorNum.textContent = Math.ceil(boss.armor) + ' / ' + boss.armorMax
+    }
   } else {
     bossBar.classList.add('hidden')
+    bossArmor?.classList.add('hidden')
   }
 }
 
@@ -344,7 +524,9 @@ function storyOnce(flag, dialogueId, delay = 500) {
   if (game.flags[flag]) return
   game.flags[flag] = true
 
+  const token = runToken
   const tryStart = () => {
+    if (token !== runToken) return
     if (game.won) return
     if (ds.isOpen() || cs.isOpen() || menuOpen) {
       setTimeout(tryStart, 600)
@@ -365,7 +547,8 @@ function coopStory(index) {
 function showChapterHint(index) {
   const lv = levels[index]
   const hint = lv?.kind === 'rift' ? lv.hint : getExtras(lv?.chapter ?? index).hint
-  if (hint) setTimeout(() => showToast(hint, 4200), 500)
+  const token = runToken
+  if (hint) setTimeout(() => { if (token === runToken) showToast(hint, 4200) }, 500)
 }
 
 function bumpOnce(idFlag, fxSpec) {
@@ -385,6 +568,29 @@ const hooks = {
   dropOrb: (x, y, w) => addOrb(x, y, w),
   spawnEnemies: defs => spawnEnemies(defs),
   requestShift: () => shiftWorld(true),
+
+  // Dimensional Prison ultimate hooks (seal + HUD feedback).
+  onPrisonCharge() {
+    sfx.prisonCharge?.()
+    showToast('DIMENSIONAL PRISON // ĐANG TÍCH TỤ', 1400)
+  },
+  onPrisonStart() {
+    prisonSealOn()
+    sfx.prisonSeal?.()
+    showToast('DIMENSIONAL PRISON // ABSOLUTE CONFINEMENT — DIMENSIONAL SHIFT: SEALED', 2600)
+  },
+  onPrisonCollapse() {
+    showToast('DIMENSIONAL PRISON // KẾT GIỚI NỨT VỠ', 1500)
+  },
+  onPrisonEnd() {
+    prisonSealOff()
+    sfx.prisonBreak?.()
+    showToast('DIMENSIONAL SHIFT // ĐÃ KHÔI PHỤC', 1400)
+  },
+  onJailerFall() {
+    prisonSealOff()
+    showToast('JAILER DEFEATED // COLLAPSE OF THE PRISON', 2400)
+  },
 
   onDown() {
     storyOnce('story_remnant_down', 'remnant_first_down', 250)
@@ -449,7 +655,13 @@ const hooks = {
 
   onBossPhase(e, ph) {
     if (e.type === 'warden') {
-      showToast(ph === 2 ? 'QUẢN NGỤC // GIAO THỨC DỊCH CHUYỂN' : 'QUẢN NGỤC // LỆNH CUỐI — TRIỆU HỒI')
+      showToast(
+        ph >= 4
+          ? 'QUẢN NGỤC // DẠNG BÓNG TỐI THỨC TỈNH'
+          : ph === 3
+            ? 'QUẢN NGỤC // LỆNH CUỐI — TRIỆU HỒI BÓNG TỐI'
+            : 'QUẢN NGỤC // GIAO THỨC SĂN ĐUỔI'
+      )
     }
   },
 
@@ -462,6 +674,10 @@ const hooks = {
     autoSave()
 
     if (!b) return
+    // The Warden gets the full JAILER EXECUTION presentation first: the victory
+    // line holds for a beat, then the outro transmission plays and only after
+    // it ends is the "continue" card offered.
+    const wardenVictory = e.type === 'warden' && !!e.jailerDone
     setTimeout(() => {
       const play = () => {
         if (levelIndex !== lv) return
@@ -483,10 +699,11 @@ const hooks = {
             showToast('ĐƯỜNG ĐẾN LÕI ĐÃ MỞ')
             handleDialogueEnd(ctx)
           }
+          if (wardenVictory) revealJailerCard()
         })
       }
       play()
-    }, 1100)
+    }, wardenVictory ? 4200 : 1100)
   }
 }
 
@@ -498,7 +715,7 @@ const hooks = {
 
 function autoSave() {
   if (ds?.isOpen() || cs?.isOpen() || game.won || cb.over) return
-  writeSave(gameState)
+  writeGameSave(gameState)
 }
 
 function saveGame({ notify = false, force = false } = {}) {
@@ -508,7 +725,7 @@ function saveGame({ notify = false, force = false } = {}) {
   }
   if (game.won && !game.ending && !force) return false
   if (cb.over && !force) return false
-  const ok = writeSave(gameState)
+  const ok = writeGameSave(gameState)
   if (notify) showToast(ok ? t('toast.saved') : t('toast.saveFail'))
   return ok
 }
@@ -520,6 +737,7 @@ function continueFromSave({ notify = false } = {}) {
     return false
   }
   adoptState(gameState, saved)
+  adminJumpBase = null
   levelTimes.length = 0
   loadLevel(levelIndexFor(gameState.progress.sectorId, gameState.progress.chapter), { restore: true })
   if (notify) showToast(t('toast.loaded'))
@@ -684,6 +902,8 @@ function ensureBoss() {
 
 function loadLevel(index, opts = {}) {
   const { restore = false, announce = false } = opts
+  runToken++
+  sceneFade = 24
 
   levelIndex = index
   level = levels[index]
@@ -722,13 +942,19 @@ function loadLevel(index, opts = {}) {
 
     releaseAll()
     clearEdges()
+    wingGateCooldown = 30
+    hudLastActiveFrame = frame
     resetFx()
+    prisonSealOff()
+    hideJailerVictory()
+    document.body.classList.toggle('hc', isHardcore())
     const started = initRift(level, { coop: game.coop, restore })
     if (restore) sanitizeStateForLevel(gameState, level)
 
     cb.players = []
     cb.enemies = []
     cb.bullets = []
+    cb.beams = []
     cb.orbs = []
     cb.slashes = []
     cb.boss = null
@@ -807,7 +1033,9 @@ function loadLevel(index, opts = {}) {
       const prev = game.pickupsGot
       game.pickupsGot = level.pickups.map((_, i) => !!prev[i])
     }
-    game.hp = game.hp.map(h => (h <= 0 ? 40 : h))
+    // v4.9 heal standardization: a fallen hero restored from a save comes
+    // back with the full standardized 100 HP.
+    game.hp = game.hp.map(h => (h <= 0 ? PLAYER_MAX_HP : h))
   }
 
   // Re-derive gates and validate the restored runtime from central rules so
@@ -820,6 +1048,9 @@ function loadLevel(index, opts = {}) {
   setWorldRuntime(level)
   initPuzzles(extras)
   resetFx()
+  prisonSealOff()
+  hideJailerVictory()
+  document.body.classList.toggle('hc', isHardcore())
   initMotes()
   initCombat({
     coop: game.coop,
@@ -869,7 +1100,9 @@ function startIntro(index) {
   const lv = levels[index]
   if (!lv?.introDialogue) return
 
+  const token = runToken
   setTimeout(() => {
+    if (token !== runToken) return
     if (levelIndex !== index || ds.isOpen() || cs.isOpen() || game.won || menuOpen) return
     ds.start(lv.introDialogue, ctx => {
       handleDialogueEnd(ctx)
@@ -881,11 +1114,13 @@ function startIntro(index) {
 
 function startNewGame(opts = {}) {
   const coop = !!opts.coop
+  const hardcore = !!opts.hardcore
   const useInputs = !menuEl.classList.contains('hidden')
   const typedP1 = useInputs ? nameP1Input?.value : undefined
   const typedP2 = useInputs ? nameP2Input?.value : undefined
 
   clearCheckpoint()
+  adminJumpBase = null
   resetRun(gameState, { keepNames: true })
   if (useInputs) {
     setPlayerName(gameState, 'p1', typedP1)
@@ -893,7 +1128,14 @@ function startNewGame(opts = {}) {
   }
   game.coop = coop
   game.flags.coop = coop
+  game.flags.hc = hardcore
 
+  resetShiftClock()
+  prisonSealOff()
+  hideJailerVictory()
+  document.body.classList.toggle('hc', hardcore)
+  document.body.classList.remove('prison')
+  resetFx()
   levelTimes.length = 0
   hideEnding()
   hideGameOver()
@@ -901,10 +1143,10 @@ function startNewGame(opts = {}) {
   hideMenu()
   loadedFromSave = true
   loadLevel(0, { announce: false })
-  writeSave(gameState)
+  writeGameSave(gameState)
 
   cs.play(coop ? PROLOGUE_COOP : PROLOGUE_SOLO, () => {
-    showToast('SECTOR 01 // THỨC GIẤC')
+    showToast(hardcore ? 'HARDCORE // NIGHTMARE' : 'SECTOR 01 // THỨC GIẤC')
     startIntro(0)
   })
 }
@@ -912,7 +1154,7 @@ function startNewGame(opts = {}) {
 function restartLevel() {
   sfx.open()
   loadLevel(levelIndex, { announce: false })
-  writeSave(gameState)
+  writeGameSave(gameState)
   showToast('CHƠI LẠI ' + level.sector)
 }
 
@@ -924,7 +1166,7 @@ function nextLevel() {
   clearSectorProgress(gameState, cur)
   const next = levelIndex + 1
   loadLevel(next, { announce: true })
-  writeSave(gameState)
+  writeGameSave(gameState)
   showToast(levels[next].sector + ' // ' + levels[next].title)
 }
 
@@ -954,7 +1196,7 @@ function toggleCoop() {
         ? t('toast.joinedRift', { p2: playerName(gameState, 'p2') })
         : t('toast.riftSolo')
     )
-    writeSave(gameState)
+    writeGameSave(gameState)
     return
   }
 
@@ -1025,6 +1267,55 @@ function showGameOver() {
   gameoverEl.classList.remove('hidden')
 }
 
+let jailerCardTimer = null
+let jailerVictoryOpen = false
+function revealJailerCard() {
+  clearTimeout(jailerCardTimer)
+  jailerVictoryOpen = true
+  const card = document.querySelector('#jailer-continue-card')
+  if (card) card.classList.remove('hidden')
+}
+
+function showJailerVictory() {
+  const jt = document.querySelector('#jailer-text')
+  if (!jt) return
+  jt.classList.remove('hidden')
+  jt.innerHTML = `
+    <div class="jt-rule"></div>
+    <div class="jt-kicker">${esc(t('jailer.victoryKicker'))}</div>
+    <div class="jt-title">${esc(t('jailer.victoryTitle'))}</div>
+    <div class="jt-sub">${esc(t('jailer.victorySub'))}</div>
+    <div class="jt-rule"></div>`
+  requestAnimationFrame(() => {
+    jt.classList.add('show')
+    jt.classList.add('reveal')
+  })
+  // The victory line holds on screen while the outro transmission plays; the
+  // card is revealed when that transmission ends (see onBossDown). Fallback
+  // timer in case the encounter has no outro dialogue.
+  clearTimeout(jailerCardTimer)
+  const waitCard = () => {
+    if (ds.isOpen()) {
+      jailerCardTimer = setTimeout(waitCard, 400)
+      return
+    }
+    revealJailerCard()
+  }
+  jailerCardTimer = setTimeout(waitCard, 7000)
+}
+
+function hideJailerVictory() {
+  clearTimeout(jailerCardTimer)
+  jailerVictoryOpen = false
+  const jt = document.querySelector('#jailer-text')
+  if (jt) {
+    jt.classList.remove('show', 'reveal')
+    jt.classList.add('hidden')
+    jt.innerHTML = ''
+  }
+  document.querySelector('#jailer-continue-card')?.classList.add('hidden')
+}
+
 function hideGameOver() {
   gameoverEl.classList.add('hidden')
 }
@@ -1035,9 +1326,35 @@ function hideGameOver() {
 /* ------------------------------------------------------------------ */
 
 // Nearest interactable object for one player, within 48px, in the current world.
+// Shared wing entry/exit hygiene: drop held keys and arm the anti-skip
+// cooldown so interaction spam can never reopen a wing instantly.
+function leaveWing(frames = 30) {
+  wingGateCooldown = frames
+  releaseAll()
+  clearEdges()
+}
+
 function findInteractable(p) {
   let found = null
   let bestDist = 48
+
+  // Secret Observer symbols float in the world: give them a slightly wider
+  // reach and check them first, so a terminal or NPC standing nearby can
+  // never steal the prompt. Every glyph id stays in the same world it is
+  // drawn in and disappears the moment its own flag is set.
+  let glyphBest = 64
+  let glyphHit = null
+  for (let i = 0; i < glyphs.length; i++) {
+    const g = glyphs[i]
+    if (!g || g.world !== game.world || game.flags[g.id]) continue
+    if (!checkCond(gameState, g.cond)) continue
+    const d = Math.hypot(p.x - g.x, p.y - g.y)
+    if (d < glyphBest) {
+      glyphBest = d
+      glyphHit = { type: 'glyph', obj: g, index: i }
+    }
+  }
+  if (glyphHit) return glyphHit
 
   const consider = (type, obj, index) => {
     if (!obj || obj.world !== game.world) return
@@ -1059,9 +1376,6 @@ function findInteractable(p) {
   terminals.forEach(t => consider('terminal', t))
   npcs.forEach((n, i) => {
     if (checkCond(gameState, n.cond)) consider('npc', n, i)
-  })
-  glyphs.forEach((g, i) => {
-    if (!game.flags[g.id] && checkCond(gameState, g.cond)) consider('glyph', g, i)
   })
   pz.heals.forEach(h => {
     if (!h.used) consider('heal', h)
@@ -1094,9 +1408,25 @@ function handleDialogueEnd() {
 
 function touchGlyph(g) {
   if (game.flags[g.id]) return
-  const marks = addObserverMark(g.id)
+  // addObserverMark takes the save state first: passing only the id made the
+  // call fail its state guard, so pickups silently returned 0 and never counted.
+  const marks = addObserverMark(gameState, g.id)
+  // Already counted (or the counter is full): never announce or grant it twice.
+  if (marks <= 0) return
   game.started = true
+  // Save right away so leaving before the dialogue closes cannot drop the mark.
+  autoSave()
   sfx.glyph()
+
+  // Collector flourish: diamond shockwave, white-violet sparks and rising dust.
+  ring(g.x, g.y, '#f2f7ff', 6, 66, 28, 3)
+  ring(g.x, g.y, '#d78aff', 4, 46, 22, 2)
+  spark(g.x, g.y, '#ffffff', 20, 4, 32, 2.6)
+  spark(g.x, g.y, '#d78aff', 14, 3.4, 28, 2.2)
+  rise(g.x, g.y, '#cfe9f2', 14, 48)
+  floater(g.x, g.y - 34, `KÝ HIỆU ẨN ${marks}/5`, '#f2f7ff', true)
+  flash('#f2f7ff', 0.16)
+  shake(2)
   updateHUD()
 
   let text =
@@ -1141,11 +1471,18 @@ function interact(target) {
 
     case 'heal': {
       if (!useHeal(obj)) break
-      healPlayers(100)
+      // v4.9 heal standardization: restore exactly +100 HP (clamped to maxHp),
+      // bypassing the hardcore heal reduction so every hero reaches 100 HP.
+      healPlayers(HEAL_AMOUNT, { raw: true })
+      syncPositions()
+      for (const p of cb.players) {
+        if (!p.lost) floater(p.x, p.y - 44, '+' + HEAL_AMOUNT + ' HP', '#54e38e', true)
+      }
       sfx.heal()
       ring(obj.x, obj.y, '#54e38e', 10, 110, 30, 3)
       rise(obj.x, obj.y, '#54e38e', 20, 60)
-      showToast('TRẠM SỬA CHỮA // HỒI ĐẦY')
+      showToast('TRẠM SỬA CHỮA // +' + HEAL_AMOUNT + ' HP // HP: ' + game.hp[0])
+      updatePlayersHud()
       autoSave()
       break
     }
@@ -1195,13 +1532,17 @@ function interact(target) {
     }
 
     case 'echoGate': {
+      if (wingGateCooldown > 0) break
       game.flags.echoWingEntered = true
       sfx.open()
+      leaveWing(45)
       echoWing.open()
       break
     }
 
     case 'fpGate': {
+      if (wingGateCooldown > 0) break
+      // Entry needs the verified Echo Wing completion (never a flat spoof).
       if (!echoWingComplete(gameState)) {
         sfx.blocked()
         say({
@@ -1213,6 +1554,8 @@ function interact(target) {
         break
       }
       sfx.open()
+      game.flags.prismWingEntered = true
+      leaveWing(45)
       firstPerson.open()
       break
     }
@@ -1364,6 +1707,9 @@ function interact(target) {
 // Both players share one world. A shift needs every living player's spot to
 // be free in the other world; otherwise reality is blocked.
 function shiftWorld(forced = false) {
+  // Anti-skip: a wing overlay freezes reality; a world shift can never run
+  // while the Echo Wing / Prism Wing is open.
+  if (echoWing?.isOpen?.() || firstPerson?.isOpen?.()) return false
   const target = 1 - game.world
   const blocker = cb.players.find(p => !p.lost && blockedAt(p.x, p.y, 11, 11, target))
 
@@ -1396,7 +1742,9 @@ function shiftWorld(forced = false) {
   if (forced) showToast('THỰC TẠI BỊ KÉO THEO QUẢN NGỤC')
 
   if (levelIndex === 0 && target === 1 && !game.flags.heardVoice) {
+    const token = runToken
     setTimeout(() => {
+      if (token !== runToken) return
       if (levelIndex !== 0 || ds.isOpen() || game.won || game.flags.heardVoice) return
       game.flags.heardVoice = true
       ds.start('ch1_voice', handleDialogueEnd)
@@ -1412,12 +1760,39 @@ function shiftWorld(forced = false) {
 /*  ENDINGS / MODALS                                                   */
 /* ------------------------------------------------------------------ */
 
+function leaveCore() {
+  // Step everyone off the final core so the choice can be reopened later.
+  if (!level?.core) return
+  for (const p of cb.players) {
+    if (p.downed || p.lost) continue
+    if (Math.hypot(p.x - level.core.x, p.y - level.core.y) < 40) {
+      const sx = level.start?.x ?? 90
+      const sy = level.start?.y ?? 290
+      if (!blockedAt(sx, sy, 11, 11, game.world)) {
+        p.x = sx
+        p.y = sy + (p.id === 1 && game.coop ? 44 : 0)
+      } else {
+        p.x = level.core.x - 50
+      }
+      p.ghosts.length = 0
+    }
+  }
+  syncPositions()
+}
+
 function finishGame(ctx) {
   if (!level || level.kind !== 'combat' || !level.finalCore || !canUseFinalCore(gameState, level)) {
     showToast('LÕI CHƯA SẴN SÀNG // KHÔNG THỂ HOÀN THÀNH')
     return
   }
-  const intent = ctx?.choice?.intent || 'echo'
+  // A closing/cancelled dialogue never ends the run. Only a real choice with
+  // an intent decides the ending, and evaluateEnding() is the only resolver.
+  const intent = ctx?.choice?.intent
+  if (!intent) {
+    leaveCore()
+    showToast('BẠN RỜI KHỎI LÕI // CỨ NÓI CHUYỆN THÊM RỒI QUAY LẠI')
+    return
+  }
   game.finalIntent = intent
 
   const id = evaluateEnding(gameState)
@@ -1426,12 +1801,14 @@ function finishGame(ctx) {
   game.won = true
 
   const isNew = unlockEnding(meta, id)
+  archiveMarks(meta, gameState)
   saveArchive(meta)
   updateArchiveUI()
   updateHUD()
   updateTimerHUD()
 
-  writeSave(gameState)
+  writeGameSave(gameState)
+  markSectorCleared(level.sectorId)
   sfx.ending(['collapse', 'betrayal', 'paradox', 'false_reality'].includes(id))
   setMood(level.chapter, game.world, id)
   showEnding(id, isNew)
@@ -1482,6 +1859,11 @@ function showEnding(id, isNew = false) {
   `
 
   endingEl.classList.remove('hidden')
+  // Always open the ending at the very top (never keep an old scroll offset).
+  endingEl.scrollTop = 0
+  requestAnimationFrame(() => {
+    endingEl.scrollTop = 0
+  })
   endingEl.querySelector('#ending-restart')?.addEventListener('click', () => {
     getAudio()
     startNewGame({ coop: game.coop })
@@ -1501,20 +1883,60 @@ function getReturnableCheckpoint() {
   return sanitizeCheckpoint(loadCheckpoint(), levels[levels.length - 1])
 }
 
-/** Jump back to the moment before the final choice, keeping archive unlocks. */
+/**
+ * Jump back to the moment before the final choice, keeping archive unlocks.
+ * Every overlay, pending dialogue and timer of the previous run is cleared,
+ * the deep-copied snapshot is restored, and the players are placed at the
+ * sector start so they can talk to Nova / ECHO again and choose a new path
+ * before touching the core a second time.
+ */
 function returnToCheckpoint() {
   const cp = getReturnableCheckpoint()
   if (!cp) {
     showToast(t('toast.checkpointFail'))
     return false
   }
-  adoptState(gameState, cp)
-  levelTimes.length = 0
+  runToken++
+  // Clear the previous run: overlays, pending dialogue, cutscene, key state.
+  try {
+    ds?.close()
+  } catch {
+    /* ignore */
+  }
+  try {
+    cs?.close?.()
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (firstPerson?.isOpen()) firstPerson.close()
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (echoWing?.isOpen()) echoWing.close()
+  } catch {
+    /* ignore */
+  }
+  releaseAll()
+  clearEdges()
   hideEnding()
   hideGameOver()
   closeModal()
+  hideMenu()
+
+  adoptState(gameState, cp)
+  gameState.ending = null
+  gameState.flags.finalIntent = null
+  levelTimes.length = 0
+
+  const lv = levels[levelIndexFor(gameState.progress.sectorId, gameState.progress.chapter)]
+  if (lv?.start) {
+    gameState.runtime.positions.p1 = { x: lv.start.x, y: lv.start.y }
+    gameState.runtime.positions.p2 = { x: lv.start.x, y: lv.start.y + 44 }
+  }
   loadLevel(levelIndexFor(gameState.progress.sectorId, gameState.progress.chapter), { restore: true })
-  writeSave(gameState)
+  writeGameSave(gameState)
   showToast(t('toast.checkpoint'))
   return true
 }
@@ -1550,6 +1972,130 @@ function openBondsModal() {
   openModal(t('modal.bondsTitle'), bondProfileHTML(gameState))
 }
 
+/* ---------- Level manager (progress + session-only admin unlock) ---------- */
+
+function openLevelsModal(opts = {}) {
+  const message = typeof opts.message === 'string' ? opts.message : ''
+  openModal(
+    t('modal.levelsTitle'),
+    levelsHTML(levels, clearedLevels, levelIndex, adminUnlocked, {
+      best: meta.best,
+      message,
+      kind: opts.kind || '',
+      animate: !!opts.animate
+    })
+  )
+  modalBody.querySelectorAll('.level-card').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.levelIndex)
+      if (Number.isFinite(idx)) gotoLevel(idx)
+    })
+  })
+  const input = modalBody.querySelector('#levels-code')
+  const confirm = modalBody.querySelector('#levels-code-btn')
+  confirm?.addEventListener('click', submitAdminCode)
+  input?.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      submitAdminCode()
+    }
+  })
+  if (opts.animate) modalBody.scrollTop = modalBody.scrollHeight
+}
+
+/**
+ * Check the admin code. Correct: unlock every level for this page session
+ * only (never written to the save). Wrong: show an invalid message that
+ * never reveals the real code.
+ */
+function submitAdminCode() {
+  const input = modalBody.querySelector('#levels-code')
+  const code = input ? input.value : ''
+  if (isAdminCode(code)) {
+    adminUnlocked = true
+    openLevelsModal({
+      message: '✓ MÃ HỢP LỆ // ĐÃ MỞ KHÓA TOÀN BỘ MÀN CHƠI (CHỈ PHIÊN NÀY)',
+      kind: 'ok',
+      animate: true
+    })
+    getAudio()
+    sfx.station?.()
+    showToast('MỞ KHÓA TOÀN BỘ MÀN CHƠI // HIỆU LỰC PHIÊN NÀY', 3400)
+    return true
+  }
+  getAudio()
+  sfx.blocked()
+  const msg = modalBody.querySelector('#levels-msg')
+  if (msg) {
+    msg.textContent = '✕ MÃ KHÔNG HỢP LỆ'
+    msg.className = 'levels-msg bad'
+  }
+  if (input) {
+    input.value = ''
+    input.classList.remove('shake')
+    void input.offsetWidth
+    input.classList.add('shake')
+    setTimeout(() => input.classList.remove('shake'), 460)
+  }
+  return false
+}
+
+/** Jump to an open level (never touches the cleared list). */
+function gotoLevel(index) {
+  const status = levelStatusList(levels, clearedLevels, levelIndex, adminUnlocked)[index]
+  if (!status || !status.unlocked) {
+    sfx.blocked()
+    showToast('MÀN CHƠI ĐANG KHÓA // HOÀN THÀNH MÀN TRƯỚC ĐỂ MỞ')
+    return false
+  }
+  // A level that is only open because of the admin code must not change the
+  // saved progress position: remember the pre-jump progress for saves.
+  const normal = levelStatusList(levels, clearedLevels, levelIndex, false)[index]
+  if (!normal || !normal.unlocked) {
+    if (!adminJumpBase) adminJumpBase = JSON.parse(JSON.stringify(gameState.progress))
+  } else {
+    adminJumpBase = null
+  }
+  if (menuOpen) {
+    if (!loadedFromSave) {
+      const typedP1 = nameP1Input?.value
+      const typedP2 = nameP2Input?.value
+      const coop = !!game.coop
+      resetRun(gameState, { keepNames: true })
+      setPlayerName(gameState, 'p1', typedP1)
+      setPlayerName(gameState, 'p2', typedP2)
+      game.coop = coop
+      game.flags.coop = coop
+    }
+    hideMenu()
+    loadedFromSave = true
+  }
+  try {
+    ds?.close()
+  } catch {
+    /* ignore */
+  }
+  try {
+    cs?.close?.()
+  } catch {
+    /* ignore */
+  }
+  releaseAll()
+  clearEdges()
+  hideEnding()
+  hideGameOver()
+  closeModal()
+  game.ending = null
+  game.finalIntent = null
+  game.won = false
+  game.collected = false
+  levelTimes.length = 0
+  loadLevel(index, { announce: false, restore: false })
+  writeGameSave(gameState)
+  showToast(levels[index].sector + ' // ' + levels[index].title, 2600)
+  return true
+}
+
 /* ---------- Settings: language, graphics quality, CRT, sound ---------- */
 
 function openSettingsModal() {
@@ -1580,6 +2126,11 @@ function openSettingsModal() {
         seg('crt', [['1', t('set.on')], ['0', t('set.off')]], settings.crt ? '1' : '0')
       )}
       ${row(
+        t('set.fx'),
+        t('set.fxNote'),
+        seg('fx', [['full', t('set.fxFull')], ['low', t('set.fxLow')]], settings.fx)
+      )}
+      ${row(
         t('set.sound'),
         t('set.soundNote'),
         seg('sound', [['1', t('set.on')], ['0', t('set.off')]], settings.sound ? '1' : '0')
@@ -1597,6 +2148,7 @@ function openSettingsModal() {
       if (group === 'lang') settings.lang = val === 'en' ? 'en' : 'vi'
       else if (group === 'quality') settings.quality = val === 'low' ? 'low' : 'high'
       else if (group === 'crt') settings.crt = val === '1'
+      else if (group === 'fx') settings.fx = val === 'low' ? 'low' : 'full'
       else if (group === 'sound') {
         settings.sound = val === '1'
         if (isMuted() === settings.sound) toggleMute()
@@ -1666,6 +2218,14 @@ window.addEventListener('keydown', e => {
       e.preventDefault()
       closeModal()
     }
+    return
+  }
+
+  // JAILER EXECUTION victory card: [R] / Enter close the presentation and give
+  // control back to the level (the Warden's defeat and open exit are kept).
+  if (jailerVictoryOpen && (key === 'r' || key === 'enter') && !e.repeat) {
+    e.preventDefault()
+    hideJailerVictory()
     return
   }
 
@@ -1791,8 +2351,23 @@ function update(dt) {
   updateMotes(game.world)
 
   if (blockedTimer > 0) blockedTimer--
+  if (shiftBlockedByPrison && frame - lastShiftFeedbackFrame > 16) { shiftBlockedByPrison = false }
+  if (shiftBlockedByCooldown && frame - lastShiftFeedbackFrame > 16) { shiftBlockedByCooldown = false }
   if (shiftEffect > 0) shiftEffect--
   if (coreHintTimer > 0) coreHintTimer--
+  if (sceneFade > 0) sceneFade--
+  if (wingGateCooldown > 0) wingGateCooldown--
+  if (frame % 12 === 0) {
+    // Minimal HUD: fade the chrome while the player does nothing.
+    const idle =
+      frame - hudLastActiveFrame > 300 &&
+      !menuOpen &&
+      !ds.isOpen() &&
+      endingEl.classList.contains('hidden') &&
+      gameoverEl.classList.contains('hidden')
+    document.body.classList.toggle('hud-dim', idle)
+  }
+  updateShiftHud()
 
   if (cb.over) {
     if (gameOverTimer > 0) {
@@ -1805,12 +2380,19 @@ function update(dt) {
   if (game.won || ds.isOpen()) return
 
   const intents = readIntents(level?.kind === 'rift' ? (game.coop ? 2 : 1) : cb.players.length)
+  if (
+    intents.some(
+      it => it.mx || it.my || it.attack || it.dash || it.interact || it.interactHeld || it.shift || it.awaken
+    )
+  ) {
+    hudLastActiveFrame = frame
+  }
 
   if (intents.some(it => it.mx || it.my || it.attack)) game.started = true
   if (game.started) game.elapsed += dt
 
   if (level?.kind === 'rift') {
-    const done = updateRift(intents, { toast: text => showToast(text, 2600) })
+    const done = updateRift({ intents }, { toast: text => showToast(text, 2600) })
     if (ds.isOpen()) return
     if (done) completeRift()
     return
@@ -1819,20 +2401,95 @@ function update(dt) {
   ensureBoss()
   if (ds.isOpen()) return
 
-  // Shift world / interact (edge-triggered)
+  // Effect 4: world shift with 1 second cooldown + prison seal.
   let shifted = false
+  const shiftNow = performance.now()
   for (let i = 0; i < cb.players.length; i++) {
     const p = cb.players[i]
     const it = intents[i]
     if (p.downed || p.lost) continue
-    if (it.shift && !shifted) shifted = shiftWorld()
+    if (it.shift && !shifted) {
+      if (prisonActive()) {
+        blockedTimer = 46
+        sfx.blocked()
+        shiftBlockedByPrison = true
+        showToast('DIMENSIONAL SHIFT: SEALED', 1400)
+      } else if (!canShift(shiftNow)) {
+        blockedTimer = 24
+        sfx.blocked()
+        shiftBlockedByCooldown = true
+      } else if (tryShift(shiftNow)) {
+        shifted = shiftWorld()
+      }
+    }
     if (it.interact) handleInteract(p)
   }
   if (ds.isOpen()) return
 
+  const jb = cb.boss
+  if (jb && jb.type === 'warden' && jb.jailerExecution !== undefined) {
+    if (!jailerDone(jb)) jailerAdvance(jb, 1)
+    const jph = jailerPhaseOf(jb)
+    if (jph === 3 && jailerNeedsDimensionalCollapse(jb) && !jb.flags?.prisonCollapsePlayed) {
+      jb.flags.prisonCollapsePlayed = true
+      prisonSealOff()
+      sfx.prisonBreak?.()
+      showToast('DIMENSIONAL COLLAPSE // KẾT GIỚI SỤP ĐỔ', 1800)
+    }
+    if (jailerDone(jb) && !jb.jailerDone) {
+      jb.jailerDoneAt = cb.t
+      jailerFinalize(jb, hooks)
+      prisonSealOff()
+      showJailerVictory()
+      hooks.onBossDown?.(jb)
+    }
+  }
+
   updateCombat(intents, hooks)
   updatePuzzles(cb.players, hooks)
   syncPositions()
+
+  // Effect 1 + Effect 2: keep shared player flags fresh every step.
+  for (const p of cb.players) {
+    if (!p.downed && !p.lost) updateLastStandFlag(p)
+    // Effect 5 — Awakening Burst: HP under 30% transforms the hero, damage x2.
+    if (updateAwakenBurstFlag(p)) {
+      ring(p.x, p.y, '#ffd166', 8, 86, 22, 3)
+      ring(p.x, p.y, '#ff5268', 5, 52, 16, 2)
+      spark(p.x, p.y - 6, '#ffd166', 12, 3.6, 20, 2.4)
+      floater(p.x, p.y - 48, 'BÙNG NỔ THỨC TỈNH ×2', '#ffd166', true)
+      shake(3)
+      flash('#ffb347', 0.16)
+      sfx.awakenFlash?.()
+    }
+    if (p.awakenActive) awakenCombatExpiration(p, 1)
+    if (p.awakenCinematic) awakenAdvanceCinematic(p, 1)
+    syncAwakenStateToGameState(p)
+  }
+  if (frame % 6 === 0) {
+    document.body.classList.toggle('last-stand', cb.players.some(p => p.lastStand && !p.downed && !p.lost))
+    document.body.classList.toggle('awakened', cb.players.some(p => p.awakenActive || p.awakenCinematic))
+    document.body.classList.toggle('awaken-burst', cb.players.some(p => p.awakenBurst && !p.downed && !p.lost))
+    document.body.classList.toggle('prison', prisonActive() || !!(cb.boss && !cb.boss.dead && prisonBarrierActive(cb.boss)))
+    document.body.classList.toggle('hc', isHardcore())
+  }
+
+  // Effect 2: input lock during cinematic.
+  for (let i = 0; i < cb.players.length; i++) {
+    const p = cb.players[i]
+    const it = intents[i]
+    if (p.awakenInputLock > 0) {
+      it.mx = 0; it.my = 0; it.attack = false; it.dash = false; it.shift = false; it.interact = false; it.interactHeld = false
+      p.awakenInputLock--
+    }
+  }
+
+  // Effect 2: Q triggers the cinematic for P1 only.
+  const p0 = cb.players[0]
+  const it0 = intents[0]
+  if (p0 && !p0.downed && !p0.lost && it0 && it0.awaken) {
+    if (awakenCanTrigger(p0)) awakenStartCinematic(p0)
+  }
 
   // Memory fragments (Chapter 3)
   ;(level.pickups || []).forEach((p, i) => {
@@ -1936,7 +2593,8 @@ function update(dt) {
     setBossMusic(false)
     updateHUD()
     sfx.win()
-    writeSave(gameState)
+    writeGameSave(gameState)
+    markSectorCleared(level.sectorId)
   }
 }
 
@@ -1960,7 +2618,8 @@ function completeRift() {
 
   updateRiftHud()
   sfx.win()
-  writeSave(gameState)
+  writeGameSave(gameState)
+  markSectorCleared(level.sectorId)
 }
 
 
@@ -2037,10 +2696,7 @@ function drawNode(n, i) {
   ctx.strokeRect(n.x - 14, n.y - 17, 28, 34)
 
   ctx.fillStyle = color
-  ctx.shadowColor = color
-  ctx.shadowBlur = on ? 16 : 6
   ctx.fillRect(n.x - 7, n.y - 10, 14, 14)
-  ctx.shadowBlur = 0
 
   ctx.fillStyle = '#ffffff'
   ctx.font = '11px monospace'
@@ -2067,12 +2723,9 @@ function drawStation(s) {
   ctx.strokeRect(s.x - 5, s.y - 30, 10, 36)
 
   ctx.fillStyle = color
-  ctx.shadowColor = color
-  ctx.shadowBlur = game.stationRestored ? 18 : 8
   ctx.beginPath()
   ctx.arc(s.x, s.y - 36, 5, 0, Math.PI * 2)
   ctx.fill()
-  ctx.shadowBlur = 0
 
   if (game.stationRestored) {
     const t = (Date.now() / 700) % 1
@@ -2110,8 +2763,6 @@ function drawRelay(r) {
   ctx.translate(r.x, r.y - 24)
   ctx.scale(pulse, pulse)
   ctx.strokeStyle = color
-  ctx.shadowColor = color
-  ctx.shadowBlur = on ? 14 : 6
   ctx.lineWidth = 2
   ctx.strokeRect(-8, -8, 16, 16)
   ctx.beginPath()
@@ -2120,7 +2771,6 @@ function drawRelay(r) {
   ctx.moveTo(8, -8)
   ctx.lineTo(-8, 8)
   ctx.stroke()
-  ctx.shadowBlur = 0
   ctx.restore()
 
   ctx.save()
@@ -2168,8 +2818,6 @@ function drawEchoGate(g, frame) {
   ctx.fillRect(g.x - 20, g.y - 34, 40, 40)
   ctx.strokeStyle = color
   ctx.lineWidth = 2
-  ctx.shadowColor = color
-  ctx.shadowBlur = 8 + Math.sin(frame * 0.08) * 4
   ctx.strokeRect(g.x - 18, g.y - 32, 36, 36)
   ctx.fillStyle = color
   ctx.globalAlpha = 0.25 + 0.15 * Math.sin(frame * 0.1)
@@ -2182,7 +2830,6 @@ function drawEchoGate(g, frame) {
   ctx.lineTo(g.x - 9, g.y - 13)
   ctx.closePath()
   ctx.stroke()
-  ctx.shadowBlur = 0
   ctx.fillStyle = '#cfe9f2'
   ctx.font = 'bold 9px monospace'
   ctx.textAlign = 'center'
@@ -2201,8 +2848,6 @@ function drawFpGate(g, frame) {
   ctx.lineWidth = 2
   ctx.strokeRect(g.x - 14, g.y - 20, 28, 22)
   ctx.strokeStyle = color
-  ctx.shadowColor = color
-  ctx.shadowBlur = done ? 14 : 6
   ctx.lineWidth = 2
   ctx.beginPath()
   ctx.ellipse(g.x, g.y - 9, 10, 6 + Math.sin(frame * 0.07) * 0.6, 0, 0, Math.PI * 2)
@@ -2211,7 +2856,6 @@ function drawFpGate(g, frame) {
   ctx.beginPath()
   ctx.arc(g.x, g.y - 9, 3, 0, Math.PI * 2)
   ctx.fill()
-  ctx.shadowBlur = 0
   ctx.fillStyle = '#cfe9f2'
   ctx.font = 'bold 9px monospace'
   ctx.textAlign = 'center'
@@ -2221,28 +2865,46 @@ function drawFpGate(g, frame) {
 }
 
 function drawGlyph(g) {
-  const d = Math.min(...cb.players.map(p => Math.hypot(p.x - g.x, p.y - g.y)))
-  const alpha = d < 90 ? 0.8 : d < 220 ? 0.3 : 0.13
+  let d = 9999
+  for (const p of cb.players) {
+    if (p.lost) continue
+    const pd = Math.hypot(p.x - g.x, p.y - g.y)
+    if (pd < d) d = pd
+  }
+  const near = d < 90
+  const alpha = near ? 0.92 : d < 220 ? 0.42 : 0.2
   const t = Date.now() / 700
+  const bob = Math.sin(t * 1.8) * 2.2
 
+  // Soft halo so the mark is readable in both worlds without hiding the floor.
   ctx.save()
-  ctx.translate(g.x, g.y)
-  ctx.rotate(Math.PI / 4 + t * 0.25)
-  ctx.strokeStyle = `rgba(242,247,255,${alpha})`
-  ctx.lineWidth = 1.5
-  ctx.shadowColor = `rgba(255,255,255,${alpha})`
-  ctx.shadowBlur = d < 90 ? 12 : 4
-  ctx.strokeRect(-8, -8, 16, 16)
-  ctx.strokeRect(-4, -4, 8, 8)
-  ctx.shadowBlur = 0
+  ctx.globalCompositeOperation = 'lighter'
+  lightPool(g.x, g.y + bob, near ? 34 : 24, '215,138,255', alpha * 0.34)
   ctx.restore()
 
   ctx.save()
-  ctx.strokeStyle = `rgba(215,138,255,${alpha * 0.5})`
-  ctx.lineWidth = 1
+  ctx.translate(g.x, g.y + bob)
+  ctx.rotate(Math.PI / 4 + t * 0.25)
+  ctx.strokeStyle = `rgba(242,247,255,${alpha})`
+  ctx.lineWidth = 1.5
+  ctx.strokeRect(-8, -8, 16, 16)
+  ctx.strokeRect(-4, -4, 8, 8)
+  ctx.fillStyle = `rgba(215,138,255,${alpha * (0.35 + 0.25 * Math.sin(t * 3))})`
+  ctx.fillRect(-1.5, -1.5, 3, 3)
+  ctx.restore()
+
+  ctx.save()
+  ctx.strokeStyle = `rgba(215,138,255,${alpha * 0.55})`
+  ctx.lineWidth = 1.1
   ctx.beginPath()
-  ctx.arc(g.x, g.y, 14 + Math.sin(t * 2) * 2, 0, Math.PI * 2)
+  ctx.arc(g.x, g.y + bob, 14 + Math.sin(t * 2) * 2, 0, Math.PI * 2)
   ctx.stroke()
+  // Two small orbiting rune specks.
+  for (let i = 0; i < 2; i++) {
+    const a = t * (i ? -1.4 : 1.7) + i * 2.4
+    ctx.fillStyle = `rgba(242,247,255,${alpha * 0.8})`
+    ctx.fillRect(g.x + Math.cos(a) * 17 - 1.2, g.y + bob + Math.sin(a) * 9 - 1.2, 2.4, 2.4)
+  }
   ctx.restore()
 }
 
@@ -2290,7 +2952,7 @@ function promptText(target) {
     text = game.flags.echoWingDone ? '[K] KHU ECHO' : '[K] BƯỚC VÀO KHU ECHO'
     y = obj.y - 56
   } else if (type === 'fpGate') {
-    text = game.flags.fpEchoSolved ? '[K] PHÒNG QUAN SÁT' : '[K] NHÌN QUA LĂNG KÍNH'
+    text = prismWingComplete(gameState) ? '[K] PHÒNG QUAN SÁT' : '[K] NHÌN QUA LĂNG KÍNH'
     y = obj.y - 56
   }
 
@@ -2416,28 +3078,87 @@ function drawVaultLoot() {
   })
 }
 
+// Light pools are pre-rendered once per colour and reused every frame.
+// Creating a radial gradient and filling a big rect every frame was the
+// main render cost of the lighting pass.
+const lightSprites = new Map()
+
+function lightSprite(rgb) {
+  if (typeof document === 'undefined') return null
+  let cv = lightSprites.get(rgb)
+  if (!cv) {
+    cv = document.createElement('canvas')
+    cv.width = cv.height = 128
+    const g = cv.getContext('2d')
+    const gr = g.createRadialGradient(64, 64, 2, 64, 64, 64)
+    gr.addColorStop(0, `rgba(${rgb},0.55)`)
+    gr.addColorStop(0.5, `rgba(${rgb},0.22)`)
+    gr.addColorStop(1, `rgba(${rgb},0)`)
+    g.fillStyle = gr
+    g.fillRect(0, 0, 128, 128)
+    lightSprites.set(rgb, cv)
+  }
+  return cv
+}
+
+function lightPool(x, y, r, rgb, centerAlpha) {
+  const spr = lightSprite(rgb)
+  if (!spr || centerAlpha <= 0) return
+  ctx.globalAlpha = Math.min(1, centerAlpha / 0.55)
+  ctx.drawImage(spr, x - r, y - r, r * 2, r * 2)
+  ctx.globalAlpha = 1
+}
+
+const washGrads = new Map()
+
 function drawLighting() {
   ctx.save()
   ctx.globalCompositeOperation = 'lighter'
-  const tint = game.world === 0 ? '64,224,208' : '215,138,255'
+  const wi = game.world === 0 ? 0 : 1
+  const tint = wi === 0 ? '64,224,208' : '215,138,255'
+  const torchRgb = wi === 0 ? '255,176,84' : '214,150,255'
+
+  // Baked atmosphere wash: cached gradient per world.
+  if (typeof ctx.createLinearGradient === 'function') {
+    let wash = washGrads.get(wi)
+    if (!wash) {
+      wash = ctx.createLinearGradient(0, 0, 0, 560)
+      wash.addColorStop(0, `rgba(${tint},0.05)`)
+      wash.addColorStop(0.45, 'rgba(0,0,0,0)')
+      wash.addColorStop(1, `rgba(${tint},0.035)`)
+      washGrads.set(wi, wash)
+    }
+    ctx.fillStyle = wash
+    ctx.fillRect(0, 0, 900, 560)
+  }
+
+  // Torch light pools on the floor; they flicker independently.
+  for (let i = 0; i < TORCHES.length; i++) {
+    const tx = TORCHES[i]
+    const fl = 0.82 + 0.18 * Math.sin(frame * 0.11 + i * 2.1) * Math.sin(frame * 0.037 + i)
+    lightPool(tx, TORCH_Y + 16, 128 * fl, torchRgb, 0.17 * fl)
+  }
 
   for (const p of cb.players) {
     if (p.lost) continue
-    const r = 150
-    const g = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, r)
-    g.addColorStop(0, `rgba(${tint},${p.downed ? 0.05 : 0.15})`)
-    g.addColorStop(1, `rgba(${tint},0)`)
-    ctx.fillStyle = g
-    ctx.fillRect(p.x - r, p.y - r, r * 2, r * 2)
+    const low = !p.downed && p.hp <= 30
+    const pulse = low ? 0.75 + 0.25 * Math.sin(frame * 0.24) : 1
+    const r = p.downed ? 95 : 158
+    lightPool(p.x, p.y, r, tint, (p.downed ? 0.05 : 0.16) * pulse)
+    // Tighter warm rim around each hero so they pop from the floor.
+    const core = p.id === 0 ? '167,123,224' : '255,143,176'
+    lightPool(p.x, p.y - 12, 46, core, (p.downed ? 0.05 : 0.14) * pulse)
   }
 
   const boss = cb.boss
   if (boss && !boss.dead && boss.world === game.world) {
-    const g = ctx.createRadialGradient(boss.x, boss.y, 6, boss.x, boss.y, 170)
-    g.addColorStop(0, 'rgba(255,120,110,0.16)')
-    g.addColorStop(1, 'rgba(255,120,110,0)')
-    ctx.fillStyle = g
-    ctx.fillRect(boss.x - 170, boss.y - 170, 340, 340)
+    const ph = boss.phase || 1
+    const isW = boss.type === 'warden'
+    const col = isW
+      ? ph >= 4 ? '255,64,96' : '176,92,255'
+      : ph >= 3 ? '255,70,60' : '255,150,90'
+    const r = (isW ? 178 : 162) + ph * 10
+    lightPool(boss.x, boss.y, r, col, 0.16 + ph * 0.025)
   }
 
   ctx.restore()
@@ -2452,6 +3173,12 @@ function draw() {
     updateRiftHud()
     drawRift(ctx, frame)
     ctx.restore()
+    if (sceneFade > 0) {
+      ctx.save()
+      ctx.fillStyle = `rgba(5,8,15,${Math.min(1, sceneFade / 22)})`
+      ctx.fillRect(0, 0, 900, 560)
+      ctx.restore()
+    }
     if (game.won && !game.ending) drawWinScreen()
     return
   }
@@ -2465,6 +3192,11 @@ function draw() {
 
   ctx.drawImage(backdrops[game.world], 0, 0)
   for (const tx of TORCHES) drawTorchFlame(ctx, tx, TORCH_Y, game.world, frame, rpgDetail())
+  // Torch embers drift into the room and react to the world's palette.
+  if (frame % 14 === 0) {
+    const tx = TORCHES[(Math.floor(frame / 14) + (game.world ? 1 : 0)) % TORCHES.length]
+    ember(tx + (Math.random() - 0.5) * 10, TORCH_Y - 6, game.world === 0 ? '#ffd166' : '#e2b6ff', 1, 34, 0.5)
+  }
   drawMotes(ctx, game.world, frame)
 
   // Red blocks: cursed stone pillars, present in both worlds
@@ -2521,8 +3253,6 @@ function draw() {
       ctx.save()
       ctx.globalAlpha = 0.6 + Math.sin(Date.now() / 200) * 0.4
       ctx.fillStyle = '#ffe66d'
-      ctx.shadowColor = '#ffe66d'
-      ctx.shadowBlur = 8
       ctx.font = 'bold 16px monospace'
       ctx.textAlign = 'center'
       ctx.fillText('!', tm.x, tm.y - 32)
@@ -2539,8 +3269,6 @@ function draw() {
     ctx.fillStyle = game.gateOpen ? '#54e38e' : '#ffe66d'
     ctx.font = 'bold 10px monospace'
     ctx.textAlign = 'center'
-    ctx.shadowColor = '#000000'
-    ctx.shadowBlur = 4
     ctx.fillText(game.gateOpen ? 'ON' : 'SWITCH', sw.x, sw.y - 36)
     ctx.restore()
     ctx.textAlign = 'left'
@@ -2601,8 +3329,6 @@ function draw() {
     ctx.translate(p.x, p.y)
     ctx.rotate(Math.PI / 4)
     ctx.scale(pulse, pulse)
-    ctx.shadowColor = current.glow
-    ctx.shadowBlur = 16
     ctx.fillStyle = current.glow
     ctx.fillRect(-7, -7, 14, 14)
     ctx.fillStyle = '#ffffff'
@@ -2621,8 +3347,6 @@ function draw() {
     ctx.rotate(Math.PI / 4)
     ctx.scale(pulse, pulse)
 
-    ctx.shadowColor = dormant ? '#e05b65' : '#ffe66d'
-    ctx.shadowBlur = dormant ? 10 : 24
     ctx.fillStyle = dormant ? '#7a3440' : '#ffe66d'
     ctx.fillRect(-10, -10, 20, 20)
 
@@ -2653,6 +3377,10 @@ function draw() {
     if (c.world === game.world) drawCrate(ctx, c, current.glow)
   })
 
+  // Dimensional Prison barrier: drawn under the fighters so it reads as a
+  // deep cage around the arena, never covering the heroes or the Warden.
+  drawDimensionalPrison(ctx, cb.boss, frame, game.world)
+
   // Combat layer: telegraphs, orbs, then characters depth-sorted by y
   drawTelegraphs(
     ctx,
@@ -2682,9 +3410,22 @@ function draw() {
   })
   ents.sort((a, b) => a.y - b.y).forEach(e => e.draw())
 
+  // Effect 1 (Last Stand): screen-edge pulse drawn once, behind name tags.
+  drawLastStandScreen(ctx, frame, current.glow)
+
+  // Effect 2: awakening cinematic overlay drawn near each active hero.
+  for (const p of cb.players) drawAwakeningOverlay(ctx, p, frame)
+
+  // Effect 3: Jailer victory layer drawn once, behind the vignette.
+  drawJailerVictoryLayer(ctx, frame)
+
+  // Effect 3: jailer execution scene-level FX (after characters, before UI).
+  drawJailerExecution(ctx, cb.boss, frame)
+
   cb.bullets.forEach(b => {
     if (b.world === game.world) drawBullet(ctx, b, frame)
   })
+  drawBeams(ctx, cb.beams, frame)
   drawSlashes(ctx, cb.slashes)
 
   drawLighting()
@@ -2709,6 +3450,28 @@ function draw() {
 
   ctx.drawImage(vignette, 0, 0)
 
+  // Effect 1: Last Stand pulse around each living player.
+  for (const p of cb.players) {
+    drawLastStandPulse(ctx, p, frame)
+  }
+
+  // Effect 2: Awakening cinematic / buff overlay.
+  for (const p of cb.players) {
+    drawAwakeningOverlay(ctx, p, frame)
+  }
+
+  // Effect 3: Jailer execution cinematic.
+  // Second-form atmosphere: a deep violet/red edge vignette while the 1.4x
+  // Warden is on screen. Cached canvas, one drawImage per frame.
+  const darkBoss = cb.boss
+  if (darkBoss && !darkBoss.dead && darkBoss.type === 'warden' && darkBoss.formScale > 1) {
+    const k = 0.55 + 0.22 * Math.sin(frame * 0.11)
+    ctx.save()
+    ctx.globalAlpha = Math.min(1, k * (darkBoss.state === 'phaseup' ? 1.3 : 1))
+    ctx.drawImage(bossVignette, 0, 0)
+    ctx.restore()
+  }
+
   ctx.fillStyle = 'rgba(255,255,255,0.75)'
   ctx.font = '12px monospace'
   ctx.fillText('PARALLAX // ' + level.title, 45, 550)
@@ -2731,27 +3494,53 @@ function draw() {
     ctx.textAlign = 'left'
   }
 
-  // World-shift transition: tint + sliced ghost of the previous frame
+  // World-shift transition: tint, sliced ghost of the previous frame, an
+  // expanding reality ripple and scanning light bars.
   if (shiftEffect > 0) {
     const k = shiftEffect / 26
-    ctx.fillStyle =
-      game.world === 0 ? `rgba(64,224,208,${k * 0.4})` : `rgba(180,70,255,${k * 0.4})`
+    const rippling = 1 - k
+    const wcol = game.world === 0 ? '64,224,208' : '180,70,255'
+    ctx.fillStyle = `rgba(${wcol},${k * 0.42})`
     ctx.fillRect(0, 0, 900, 560)
 
     ctx.save()
-    ctx.globalAlpha = k * 0.7
-    for (let i = 0; i < 8; i++) {
+    ctx.globalAlpha = k * 0.72
+    for (let i = 0; i < 10; i++) {
       const sy = Math.floor(Math.random() * 520)
-      const sh = 10 + Math.floor(Math.random() * 40)
-      const ox = (Math.random() - 0.5) * 60 * k
+      const sh = 8 + Math.floor(Math.random() * 44)
+      const ox = (Math.random() - 0.5) * 74 * k
       ctx.drawImage(prevFrame, 0, sy, 900, sh, ox, sy, 900, sh)
     }
     ctx.restore()
 
-    for (let i = 0; i < 8; i++) {
+    // Reality ripple from the centre of the arena.
+    ctx.save()
+    ctx.globalCompositeOperation = 'lighter'
+    for (let i = 0; i < 3; i++) {
+      const rr = 40 + rippling * (420 + i * 90)
+      ctx.strokeStyle = `rgba(${wcol},${Math.max(0, 0.55 - i * 0.12) * k})`
+      ctx.lineWidth = 3 - i * 0.6
+      ctx.beginPath()
+      ctx.ellipse(450, 280, rr, rr * 0.62, 0, 0, Math.PI * 2)
+      ctx.stroke()
+    }
+    ctx.restore()
+
+    for (let i = 0; i < 10; i++) {
       const y = Math.random() * 560
-      ctx.fillStyle = 'rgba(255,255,255,0.12)'
+      ctx.fillStyle = `rgba(${wcol},0.2)`
       ctx.fillRect(0, y, 900, 2)
+    }
+    // Faint destination world label as the image settles.
+    if (k > 0.55) {
+      ctx.save()
+      ctx.globalAlpha = (k - 0.55) * 1.8
+      ctx.font = 'bold 15px monospace'
+      ctx.textAlign = 'center'
+      ctx.fillStyle = game.world === 0 ? '#bff7f2' : '#e6c4ff'
+      ctx.fillText(worlds[game.world].name, 450, 64)
+      ctx.restore()
+      ctx.textAlign = 'left'
     }
   }
 
@@ -2774,6 +3563,14 @@ function draw() {
     ctx.fillRect(0, 0, 900, 560)
   }
 
+  // Scene change fade-in (sector load / jump).
+  if (sceneFade > 0) {
+    ctx.save()
+    ctx.fillStyle = `rgba(5,8,15,${Math.min(1, sceneFade / 22)})`
+    ctx.fillRect(0, 0, 900, 560)
+    ctx.restore()
+  }
+
   if (game.won && !game.ending) drawWinScreen()
 }
 
@@ -2781,22 +3578,43 @@ function draw() {
 /*  LOOP                                                               */
 /* ------------------------------------------------------------------ */
 
+// True while a full-stage DOM panel covers the canvas. The scene behind it
+// does not change, so the loop keeps the last frame instead of redrawing the
+// whole stage 60 times a second under the dialogue.
+function sceneFrozen() {
+  if (typeof document !== 'undefined' && document.hidden) return true
+  if (menuOpen || ds.isOpen() || cs.isOpen()) return true
+  if (echoWing?.isOpen?.() || firstPerson?.isOpen?.()) return true
+  if (game.ending && !endingEl.classList.contains('hidden')) return true
+  return false
+}
+
+let hadDrawnFrame = false
+
 function gameLoop(now) {
   const dt = Math.min(100, now - lastTime)
   lastTime = now
 
-  acc += dt
-  let steps = 0
-  while (acc >= STEP && steps < 5) {
-    update(STEP)
-    acc -= STEP
-    steps++
+  const frozen = sceneFrozen()
+  if (!frozen) {
+    acc += dt
+    let steps = 0
+    while (acc >= STEP && steps < 5) {
+      update(STEP)
+      acc -= STEP
+      steps++
+    }
+    if (steps === 5) acc = 0
+  } else {
+    acc = 0
   }
-  if (steps === 5) acc = 0
 
-  draw()
-  updateTimerHUD()
-  updatePlayersHud()
+  if (!frozen || !hadDrawnFrame) {
+    draw()
+    updateTimerHUD()
+    updatePlayersHud()
+    hadDrawnFrame = true
+  }
 
   requestAnimationFrame(gameLoop)
 }
@@ -2816,7 +3634,8 @@ echoWing = createEchoWing({
     updateArchiveUI()
     hudSig = ''
     if (cb.players.length) updatePlayersHud()
-  }
+  },
+  onClose: () => leaveWing()
 })
 echoWing.bindState(gameState)
 firstPerson = createFirstPerson({
@@ -2829,16 +3648,17 @@ firstPerson = createFirstPerson({
     if (cb.players.length) updatePlayersHud()
   },
   onSolve: () => {
-    const isNew = unlockEnding(meta, 'true_parallax')
+    // The archive only counts real endings; solving the mirror just opens the
+    // door to the TRUE PARALLAX path and saves the progress.
+    archiveMarks(meta, gameState)
     saveArchive(meta)
     updateArchiveUI()
-    writeSave(gameState)
-    showToast(
-      isNew ? 'HỒ SƠ MỚI // TRUE PARALLAX' : 'GÓC NHÌN ĐÃ MỞ KHÓA TRUE PARALLAX',
-      3200
-    )
+    writeGameSave(gameState)
+    showToast('GÓC NHÌN ĐÃ MỞ KHÓA // CON ĐƯỜNG TRUE PARALLAX', 3200)
   },
   onExit: () => {
+    // Restore the main map cleanly: save once and refresh the HUD.
+    leaveWing()
     autoSave()
     updateHUD()
   }
@@ -2857,18 +3677,28 @@ bindClick('#btn-save', () => saveGame({ notify: true }))
 bindClick('#btn-load', () => continueFromSave({ notify: true }))
 bindClick('#btn-history', () => openHistoryModal())
 bindClick('#btn-archive', () => openArchiveModal())
+bindClick('#btn-levels', () => openLevelsModal())
 bindClick('#btn-coop', () => toggleCoop())
 bindClick('#btn-settings', () => openSettingsModal())
 bindClick('#btn-menu', () => showMenu())
 bindClick('#menu-settings', () => openSettingsModal())
 bindClick('#menu-echo', () => echoWing.open())
 bindClick('#menu-bonds', () => openBondsModal())
+bindClick('#menu-levels', () => openLevelsModal())
 
 bindClick('#menu-continue', () => {
   if (loadedFromSave) hideMenu()
 })
 bindClick('#menu-solo', () => startNewGame({ coop: false }))
-bindClick('#menu-coop', () => startNewGame({ coop: true }))
+bindClick('#menu-hardcore', () => startNewGame({ coop: false, hardcore: true }))
+bindClick('#menu-coop', () => startNewGame({ coop: true, hardcore: game.flags.hc || false }))
+bindClick('#menu-exit', () => {
+  if (loadedFromSave) {
+    hideMenu()
+    return
+  }
+  showToast(t('menu.exitHint'), 2200)
+})
 
 nameP1Input?.addEventListener('input', () => updateMenuNames(true))
 nameP2Input?.addEventListener('input', () => updateMenuNames(true))
@@ -2890,6 +3720,13 @@ bindClick('#go-load', () => {
   if (!continueFromSave({ notify: true })) restartLevel()
 })
 bindClick('#go-menu', () => showMenu())
+
+bindClick('#jailer-continue', () => {
+  // Return to gameplay in the SAME sector: the Warden stays defeated, the
+  // prison seal is gone and the exit stays open. Never restart the chapter here.
+  sfx.open?.()
+  hideJailerVictory()
+})
 
 document.querySelector('#modal-close').addEventListener('click', closeModal)
 modal.addEventListener('click', e => {
@@ -2914,10 +3751,25 @@ if (!loadedFromSave) loadLevel(0, { announce: false })
 applyLanguage()
 showMenu()
 
-/* QA / debug hook (used by automated checks; harmless in normal play). */
-window.__PARALLAX__ = {
+/* QA / debug hook: only exposed in dev builds or with ?debug=1 / localStorage
+   parallax-debug=1. Production (file:// or GitHub Pages) stays clean. */
+function debugEnabled() {
+  try {
+    if (import.meta.env?.DEV) return true
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug')) return true
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('parallax-debug') === '1') return true
+  } catch {
+    /* ignore */
+  }
+  return false
+}
+
+if (debugEnabled()) window.__PARALLAX__ = {
   state: gameState,
   game,
+  cb,
+  spawnEnemies,
+  damageEnemy,
   settings,
   openSettingsModal,
   openBondsModal,
@@ -2937,6 +3789,12 @@ window.__PARALLAX__ = {
   showEnding,
   openArchiveModal,
   openHistoryModal,
+  openLevelsModal,
+  submitAdminCode,
+  gotoLevel,
+  isAdminUnlocked: () => adminUnlocked,
+  clearedLevels: () => clearedLevels.slice(),
+  markSectorCleared,
   firstPerson,
   returnToCheckpoint,
   ds,

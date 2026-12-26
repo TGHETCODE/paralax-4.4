@@ -15,6 +15,7 @@
    ========================================================================== */
 
 import { applyEffects } from './state.js'
+import { deriveUnlockFlags } from './progression.js'
 import { BOND_MAP } from './data/bonds.js'
 import { settings, t } from './settings.js'
 import { drawPortrait } from './portraits.js'
@@ -306,6 +307,46 @@ export function echoCombine(state, a, b) {
       sfx: 'unlock'
     }
   }
+  // Prism pieces: the cold prism shard + memory shard 07. When both pieces are
+  // in the inventory they lock together into the diamond socket and awaken the
+  // mirror, exactly once. The socket-click flow in the Observation Room stays
+  // available as well (lens first, then the memory shard).
+  if (
+    pair === ['fp_lens', 'fp_shard'].sort().join('+') &&
+    ew.items.includes('fp_lens') &&
+    ew.items.includes('fp_shard') &&
+    !state.flags.fpEchoSolved &&
+    // Anti-skip: the two pieces only fuse at the mirror in the Prism Wing,
+    // never from the Echo Wing inventory or the main menu.
+    state.flags.fpRoom &&
+    state.flags.fpRoom.closeup === 'mirror'
+  ) {
+    removeItem(ew, 'fp_lens')
+    removeItem(ew, 'fp_shard')
+    ew.selected = null
+    let room = state.flags.fpRoom
+    if (!room || typeof room !== 'object' || Array.isArray(room)) room = state.flags.fpRoom = {}
+    room.lensPlaced = true
+    room.closeup = 'mirror'
+    applyEffects(state, {
+      stats: { truth: 1 },
+      flags: {
+        fpEchoSolved: true,
+        prismWingDone: true,
+        prismSolved: true,
+        aldenCorrection: true,
+        knowsEchoOrigin: true
+      }
+    })
+    deriveUnlockFlags(state)
+    return {
+      title: 'GƯƠNG THỨC GIẬC',
+      text: 'Hai mảnh lăng kính khép vào nhau, vừa khít hốc hình thoi. Một vòng sáng chạy dọc mặt gương, rồi bốn dấu hiệu hiện lên rõ nét: Sóng — Mắt — Mặt trời — Trăng.\n\nMặt gương rạn ra thành những vệt sáng và mở ra một khoảng tối sâu hơn căn phòng. Một dòng mã hiện lên trên mặt kính: 07-NOVA-PARALLAX.',
+      sfx: 'win',
+      solved: true,
+      fx: 1.5
+    }
+  }
   return null
 }
 
@@ -408,7 +449,6 @@ export function echoClick(state, hotspotId) {
     }
     case 'study_drawer': {
       if (fl.drawerOpen) return R('NGĂN KÉO BÀN', 'Ngăn kéo trống không, chỉ còn lớp bụi in hình chữ nhật nơi hộp diêm từng nằm.')
-      if (sel) return R('NGĂN KÉO BÀN', 'Ngăn kéo khoá bằng con số. Thứ bạn đang cầm chẳng giúp gì được.', { sfx: 'blocked' })
       return R('Ổ KHÓA SỐ', 'Ngăn kéo bị khóa bằng một ổ số ba chữ số. Hãy nhập mã.', { keypad: true })
     }
     case 'study_lantern': {
@@ -640,6 +680,120 @@ function dust(c, time, color, count = 26) {
   c.restore()
 }
 
+/* -------------------------------------------------------------------------- */
+/*  Texture cache + realism helpers (ECHO Wing rooms)                         */
+/* -------------------------------------------------------------------------- */
+
+const TEX_CACHE = new Map()
+
+/** Build an offscreen canvas once and reuse it (static wall / floor textures). */
+function cachedTex(key, w, h, paint) {
+  if (typeof document === 'undefined' || !document.createElement) return null
+  let cv = TEX_CACHE.get(key)
+  if (!cv) {
+    cv = document.createElement('canvas')
+    cv.width = w
+    cv.height = h
+    paint(cv.getContext('2d'))
+    TEX_CACHE.set(key, cv)
+  }
+  return cv
+}
+
+function drawFloorTex(c, room, p, kind) {
+  const tex = cachedTex('echo-floor:' + room + ':' + kind, 900, 230, g => {
+    g.translate(0, -330)
+    floor(g, p, kind)
+  })
+  if (tex) c.drawImage(tex, 0, 330)
+  else floor(c, p, kind)
+}
+
+/** Soft ambient shadow cast onto the wall behind a frame / door / prop. */
+function castShadow(c, x, y, w, h, size = 16, a = 0.34) {
+  c.save()
+  let g = c.createLinearGradient(x, y + h, x, y + h + size)
+  g.addColorStop(0, `rgba(0,0,0,${a})`)
+  g.addColorStop(1, 'rgba(0,0,0,0)')
+  c.fillStyle = g
+  c.fillRect(x - size * 0.3, y + h, w + size * 0.6, size)
+  g = c.createLinearGradient(x + w, y, x + w + size, y)
+  g.addColorStop(0, `rgba(0,0,0,${a * 0.7})`)
+  g.addColorStop(1, 'rgba(0,0,0,0)')
+  c.fillStyle = g
+  c.fillRect(x + w, y + size * 0.2, size, h + size * 0.8)
+  g = c.createLinearGradient(x, y, x - size * 0.5, y)
+  g.addColorStop(0, `rgba(0,0,0,${a * 0.4})`)
+  g.addColorStop(1, 'rgba(0,0,0,0)')
+  c.fillStyle = g
+  c.fillRect(x - size * 0.5, y, size * 0.5, h)
+  c.fillStyle = `rgba(0,0,0,${a * 0.55})`
+  c.fillRect(x - 1, y - 1, w + 2, 3)
+  c.restore()
+}
+
+/** Diagonal reflections across glass / polished metal. */
+function glassSheen(c, x, y, w, h, a = 0.1) {
+  c.save()
+  c.beginPath()
+  c.rect(x, y, w, h)
+  c.clip()
+  c.fillStyle = `rgba(255,255,255,${a})`
+  c.beginPath()
+  c.moveTo(x + w * 0.12, y + h)
+  c.lineTo(x + w * 0.42, y)
+  c.lineTo(x + w * 0.56, y)
+  c.lineTo(x + w * 0.26, y + h)
+  c.closePath()
+  c.fill()
+  c.fillStyle = `rgba(255,255,255,${a * 0.6})`
+  c.beginPath()
+  c.moveTo(x + w * 0.62, y + h)
+  c.lineTo(x + w * 0.92, y)
+  c.lineTo(x + w * 0.98, y)
+  c.lineTo(x + w * 0.68, y + h)
+  c.closePath()
+  c.fill()
+  c.restore()
+}
+
+/** Faint wavy fibres + one knot so wood reads as timber instead of flat brown. */
+function woodGrain(c, x, y, w, h, seed = 3, vertical = false, a = 0.16) {
+  c.save()
+  c.beginPath()
+  c.rect(x, y, w, h)
+  c.clip()
+  const n = Math.max(5, Math.round((vertical ? w : h) / 5))
+  c.lineWidth = 1
+  for (let i = 0; i < n; i++) {
+    const t = hash(i, seed, 5)
+    c.strokeStyle = i % 3 === 0 ? `rgba(255,225,180,${a * 0.45})` : `rgba(0,0,0,${a * (0.5 + t * 0.6)})`
+    c.beginPath()
+    if (vertical) {
+      const gx = x + 4 + (w - 8) * hash(i, seed + 2, 9)
+      const wob = 2 + hash(i, seed + 4, 13) * 4
+      c.moveTo(gx, y)
+      c.bezierCurveTo(gx + wob, y + h * 0.33, gx - wob, y + h * 0.66, gx + (t - 0.5) * 4, y + h)
+    } else {
+      const gy = y + 3 + (h - 6) * hash(i, seed + 2, 9)
+      const wob = 2 + hash(i, seed + 4, 13) * 4
+      c.moveTo(x, gy)
+      c.bezierCurveTo(x + w * 0.33, gy + wob, x + w * 0.66, gy - wob, x + w, gy + (t - 0.5) * 4)
+    }
+    c.stroke()
+  }
+  if (w > 30 && h > 30) {
+    const kx = x + w * (0.25 + hash(seed, 7, 17) * 0.5)
+    const ky = y + h * (0.25 + hash(seed, 11, 19) * 0.5)
+    c.strokeStyle = `rgba(0,0,0,${a})`
+    c.lineWidth = 1.2
+    c.beginPath()
+    c.ellipse(kx, ky, 5, 3, 0.4, 0, Math.PI * 2)
+    c.stroke()
+  }
+  c.restore()
+}
+
 function bricks(c, x, y, w, h, p, seed = 5) {
   c.save()
   c.beginPath()
@@ -659,22 +813,47 @@ function bricks(c, x, y, w, h, p, seed = 5) {
       const ox = x + col * bw + off
       const rnd = hash(col + 99, row + 31, seed)
       const r2 = hash(col + 17, row + 57, seed + 3)
+      const r3 = hash(col + 41, row + 13, seed + 11)
       c.fillStyle = rnd > 0.62 ? p.wall : rnd > 0.3 ? p.wall2 : p.wall
+      c.fillRect(ox + 1.5, oy + 1.5, bw - 3, bh - 3)
+      // every brick has its own tone (some warmer, some darker / worn)
+      c.fillStyle = r3 > 0.55
+        ? `rgba(255,255,255,${0.02 + (r3 - 0.55) * 0.14})`
+        : `rgba(0,0,0,${0.05 + (0.55 - r3) * 0.28})`
       c.fillRect(ox + 1.5, oy + 1.5, bw - 3, bh - 3)
       // top light and bottom shade give every block volume
       const bg = c.createLinearGradient(0, oy + 1.5, 0, oy + bh - 1.5)
-      bg.addColorStop(0, 'rgba(255,255,255,0.09)')
-      bg.addColorStop(0.3, 'rgba(255,255,255,0)')
-      bg.addColorStop(1, 'rgba(0,0,0,0.22)')
+      bg.addColorStop(0, 'rgba(255,255,255,0.14)')
+      bg.addColorStop(0.24, 'rgba(255,255,255,0.03)')
+      bg.addColorStop(0.72, 'rgba(0,0,0,0)')
+      bg.addColorStop(1, 'rgba(0,0,0,0.32)')
       c.fillStyle = bg
       c.fillRect(ox + 1.5, oy + 1.5, bw - 3, bh - 3)
-      c.fillStyle = 'rgba(255,255,255,0.10)'
-      c.fillRect(ox + 3, oy + 2, bw - 8, 1.5)
-      c.fillStyle = 'rgba(0,0,0,0.30)'
-      c.fillRect(ox + 3, oy + bh - 4.5, bw - 6, 2)
+      c.fillStyle = 'rgba(255,255,255,0.14)'
+      c.fillRect(ox + 3, oy + 2, bw - 8, 1.4)
+      c.fillStyle = 'rgba(0,0,0,0.32)'
+      c.fillRect(ox + 3, oy + bh - 4.5, bw - 6, 1.8)
+      c.fillStyle = 'rgba(0,0,0,0.28)'
+      c.fillRect(ox + bw - 3.2, oy + 2, 1.6, bh - 5)
+      // mottled stone blotches + pores
+      for (let k = 0; k < 3; k++) {
+        const mx = ox + 5 + hash(col * 7 + k, row * 3 + k, seed + 21) * (bw - 12)
+        const my = oy + 4 + hash(col * 5 + k, row * 9 + k, seed + 27) * (bh - 9)
+        const mr = 2 + hash(col + k, row + k, seed + 33) * 4
+        c.fillStyle = k % 2 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.055)'
+        c.beginPath()
+        c.ellipse(mx, my, mr * 1.6, mr * 0.75, 0, 0, Math.PI * 2)
+        c.fill()
+      }
+      for (let k = 0; k < 2; k++) {
+        const px = ox + 4 + hash(col * 11 + k, row * 5 + k, seed + 41) * (bw - 9)
+        const py = oy + 4 + hash(col * 3 + k, row * 7 + k, seed + 47) * (bh - 9)
+        c.fillStyle = 'rgba(0,0,0,0.18)'
+        c.fillRect(px, py, 1.4, 1.4)
+      }
       // occasional crack or chipped corner
       if (r2 > 0.8) {
-        c.strokeStyle = 'rgba(0,0,0,0.28)'
+        c.strokeStyle = 'rgba(0,0,0,0.32)'
         c.lineWidth = 1
         c.beginPath()
         c.moveTo(ox + 8 + r2 * 10, oy + 4)
@@ -682,7 +861,7 @@ function bricks(c, x, y, w, h, p, seed = 5) {
         c.lineTo(ox + 12 + r2 * 18, oy + 18)
         c.stroke()
       } else if (r2 < 0.13) {
-        c.fillStyle = 'rgba(0,0,0,0.2)'
+        c.fillStyle = 'rgba(0,0,0,0.22)'
         c.beginPath()
         c.moveTo(ox + bw - 2, oy + 1.5)
         c.lineTo(ox + bw - 12, oy + 1.5)
@@ -692,6 +871,44 @@ function bricks(c, x, y, w, h, p, seed = 5) {
       }
     }
   }
+  // grime streaks running down from the ceiling
+  for (let i = 0; i < 16; i++) {
+    const sx = x + hash(i, 3, seed + 71) * w
+    const sw = 12 + hash(i, 5, seed + 73) * 48
+    const sh = 40 + hash(i, 7, seed + 79) * 150
+    const sg = c.createLinearGradient(0, y, 0, y + sh)
+    sg.addColorStop(0, `rgba(0,0,0,${0.14 + hash(i, 9, seed + 83) * 0.12})`)
+    sg.addColorStop(1, 'rgba(0,0,0,0)')
+    c.fillStyle = sg
+    c.fillRect(sx, y, sw, sh)
+  }
+  // damp / soot patches low on the wall
+  for (let i = 0; i < 8; i++) {
+    const gx = x + hash(i, 11, seed + 89) * w
+    const gy = y + h * (0.35 + hash(i, 13, seed + 97) * 0.55)
+    c.fillStyle = `rgba(0,0,0,${0.07 + hash(i, 15, seed + 101) * 0.1})`
+    c.beginPath()
+    c.ellipse(gx, gy, 40 + hash(i, 17, seed + 103) * 70, 18 + hash(i, 19, seed + 107) * 30, 0, 0, Math.PI * 2)
+    c.fill()
+  }
+  // fine grain noise
+  for (let i = 0; i < 1400; i++) {
+    const nx = x + hash(i, 1, seed + 131) * w
+    const ny = y + hash(i, 2, seed + 137) * h
+    c.fillStyle = hash(i, 3, seed + 139) > 0.5 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.06)'
+    c.fillRect(nx, ny, 1.6, 1.6)
+  }
+  // ambient occlusion at ceiling and skirting
+  const aoTop = c.createLinearGradient(0, y, 0, y + 60)
+  aoTop.addColorStop(0, 'rgba(0,0,0,0.35)')
+  aoTop.addColorStop(1, 'rgba(0,0,0,0)')
+  c.fillStyle = aoTop
+  c.fillRect(x, y, w, 60)
+  const aoBot = c.createLinearGradient(0, y + h - 46, 0, y + h)
+  aoBot.addColorStop(0, 'rgba(0,0,0,0)')
+  aoBot.addColorStop(1, 'rgba(0,0,0,0.38)')
+  c.fillStyle = aoBot
+  c.fillRect(x, y + h - 46, w, 46)
   c.restore()
 }
 
@@ -705,46 +922,123 @@ function floor(c, p, kind = 'plank') {
   c.fillStyle = fg0
   c.fillRect(0, 330, 900, 230)
   if (kind === 'stone') {
-    for (let row = 0; row < 6; row++) {
-      const y = 330 + row * 40
-      const off = row % 2 ? 40 : 0
-      for (let x = -80 + off; x < 900; x += 100) {
+    // slabs shrink with distance so the floor reads as a receding plane
+    const rows = [0, 16, 36, 62, 96, 142, 230]
+    for (let row = 0; row < rows.length - 1; row++) {
+      const y0 = 330 + rows[row]
+      const rh = rows[row + 1] - rows[row]
+      const tw = 76 + row * 15
+      const off = row % 2 ? tw * 0.5 : 0
+      for (let x = -tw + off; x < 900; x += tw) {
         const r = hash(x, row, 13)
         c.fillStyle = r > 0.5 ? p.floorA : p.floorC
-        c.fillRect(x + 2, y + 2, 96, 36)
-        c.strokeStyle = 'rgba(0,0,0,0.3)'
-        c.strokeRect(x + 2, y + 2, 96, 36)
+        c.fillRect(x + 1.5, y0 + 1.5, tw - 3, rh - 3)
+        const tg = c.createLinearGradient(0, y0, 0, y0 + rh)
+        tg.addColorStop(0, 'rgba(255,255,255,0.11)')
+        tg.addColorStop(0.22, 'rgba(255,255,255,0.02)')
+        tg.addColorStop(1, 'rgba(0,0,0,0.32)')
+        c.fillStyle = tg
+        c.fillRect(x + 1.5, y0 + 1.5, tw - 3, rh - 3)
+        c.fillStyle = 'rgba(255,255,255,0.14)'
+        c.fillRect(x + 3, y0 + 2, tw - 7, 1.4)
+        c.fillStyle = 'rgba(0,0,0,0.32)'
+        c.fillRect(x + 2, y0 + rh - 4.5, tw - 4, 1.8)
+        for (let k = 0; k < 3; k++) {
+          const sx = x + 4 + hash(x + k, row + 3 + k, 23) * (tw - 12)
+          const sy = y0 + 4 + hash(x + k + 5, row + k, 29) * Math.max(2, rh - 10)
+          c.fillStyle = k % 2 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.06)'
+          c.fillRect(sx, sy, 3 + (k % 3), 1.2)
+        }
       }
     }
   } else if (kind === 'wood') {
-    for (let row = 0; row < 8; row++) {
-      const y = 330 + row * 29
-      for (let x = -60 + ((row * 37) % 90); x < 900; x += 130) {
-        c.fillStyle = hash(x, row, 17) > 0.5 ? p.floorA : p.floorC
-        c.fillRect(x, y, 128, 27)
-        c.fillStyle = 'rgba(0,0,0,0.22)'
-        c.fillRect(x, y + 26, 128, 2)
+    const rows = [0, 14, 32, 54, 82, 118, 168, 230]
+    for (let row = 0; row < rows.length - 1; row++) {
+      const y0 = 330 + rows[row]
+      const rh = rows[row + 1] - rows[row]
+      const pw = 128 + row * 12
+      const off = (row * 37) % pw
+      for (let x = -pw + off; x < 900; x += pw) {
+        const base = hash(x, row, 17) > 0.5 ? p.floorA : p.floorC
+        c.fillStyle = base
+        c.fillRect(x, y0, pw - 2, rh - 2)
+        const tg = c.createLinearGradient(0, y0, 0, y0 + rh)
+        tg.addColorStop(0, 'rgba(255,225,180,0.10)')
+        tg.addColorStop(0.3, 'rgba(0,0,0,0)')
+        tg.addColorStop(1, 'rgba(0,0,0,0.28)')
+        c.fillStyle = tg
+        c.fillRect(x, y0, pw - 2, rh - 2)
+        // plank seam + grain streak
+        c.fillStyle = 'rgba(0,0,0,0.3)'
+        c.fillRect(x, y0 + rh - 3, pw - 2, 2)
+        c.fillStyle = 'rgba(255,225,180,0.10)'
+        c.fillRect(x + 2, y0 + 1, pw - 7, 1.2)
+        for (let k = 0; k < 2; k++) {
+          const gy = y0 + 3 + hash(x + k, row + k, 31) * Math.max(2, rh - 8)
+          c.strokeStyle = k ? 'rgba(0,0,0,0.18)' : 'rgba(255,225,180,0.08)'
+          c.lineWidth = 1
+          c.beginPath()
+          c.moveTo(x + 3, gy)
+          c.bezierCurveTo(x + pw * 0.33, gy + 2, x + pw * 0.66, gy - 2, x + pw - 5, gy)
+          c.stroke()
+        }
       }
     }
   } else {
-    for (let row = 0; row < 8; row++) {
-      const y = 330 + row * 29
-      for (let x = -40 + ((row * 61) % 110); x < 900; x += 160) {
+    // glossy lab tiles with bevels and reflections
+    const rows = [0, 26, 54, 86, 122, 166, 230]
+    for (let row = 0; row < rows.length - 1; row++) {
+      const y0 = 330 + rows[row]
+      const rh = rows[row + 1] - rows[row]
+      const tw = 92 + row * 12
+      const off = (row * 61) % tw
+      for (let x = -tw + off; x < 900; x += tw) {
         c.fillStyle = hash(x, row, 19) > 0.5 ? p.floorA : p.floorC
-        c.fillRect(x, y, 158, 27)
-        c.fillStyle = 'rgba(0,0,0,0.28)'
-        c.fillRect(x, y + 26, 158, 2)
-        c.fillStyle = 'rgba(255,255,255,0.04)'
-        c.fillRect(x + 4, y + 3, 150, 2)
+        c.fillRect(x + 1.5, y0 + 1.5, tw - 3, rh - 3)
+        const tg = c.createLinearGradient(0, y0, 0, y0 + rh)
+        tg.addColorStop(0, 'rgba(255,255,255,0.14)')
+        tg.addColorStop(0.3, 'rgba(255,255,255,0.02)')
+        tg.addColorStop(1, 'rgba(0,0,0,0.3)')
+        c.fillStyle = tg
+        c.fillRect(x + 1.5, y0 + 1.5, tw - 3, rh - 3)
+        c.fillStyle = 'rgba(255,255,255,0.16)'
+        c.fillRect(x + 3, y0 + 2, tw - 7, 1.4)
+        c.fillStyle = 'rgba(0,0,0,0.32)'
+        c.fillRect(x + 2, y0 + rh - 4.5, tw - 4, 1.6)
+        // diagonal gloss on some tiles
+        if (hash(x + 7, row + 3, 37) > 0.55) {
+          c.fillStyle = 'rgba(220,200,255,0.06)'
+          c.beginPath()
+          c.moveTo(x + tw * 0.2, y0 + rh - 2)
+          c.lineTo(x + tw * 0.55, y0 + 2)
+          c.lineTo(x + tw * 0.75, y0 + 2)
+          c.lineTo(x + tw * 0.4, y0 + rh - 2)
+          c.closePath()
+          c.fill()
+        }
       }
     }
   }
   const g = c.createLinearGradient(0, 330, 0, 560)
-  g.addColorStop(0, 'rgba(0,0,0,0.35)')
-  g.addColorStop(0.25, 'rgba(0,0,0,0)')
-  g.addColorStop(1, 'rgba(0,0,0,0.4)')
+  g.addColorStop(0, 'rgba(0,0,0,0.42)')
+  g.addColorStop(0.22, 'rgba(0,0,0,0.04)')
+  g.addColorStop(1, 'rgba(0,0,0,0.42)')
   c.fillStyle = g
   c.fillRect(0, 330, 900, 230)
+  // broad polish sheen across the middle of the floor
+  const sheen = c.createLinearGradient(0, 356, 0, 476)
+  sheen.addColorStop(0, 'rgba(255,255,255,0)')
+  sheen.addColorStop(0.45, 'rgba(255,255,255,0.055)')
+  sheen.addColorStop(1, 'rgba(255,255,255,0)')
+  c.fillStyle = sheen
+  c.fillRect(0, 356, 900, 120)
+  // fine dust speckle so the surface is not a flat fill
+  for (let i = 0; i < 520; i++) {
+    const dx = hash(i, 5, 151) * 900
+    const dy = 334 + hash(i, 7, 157) * 224
+    c.fillStyle = i % 2 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.06)'
+    c.fillRect(dx, dy, 1.8, 1.4)
+  }
 }
 
 function trimLine(c, p) {
@@ -759,7 +1053,8 @@ function trimLine(c, p) {
 }
 
 function frameRect(c, x, y, w, h, p, lw = 6, fill = null) {
-  // drop shadow
+  // soft ambient shadow cast onto the wall, then a tight drop shadow
+  castShadow(c, x, y, w, h, 18, 0.34)
   c.save()
   c.fillStyle = 'rgba(0,0,0,0.35)'
   c.fillRect(x + 4, y + 6, w, h)
@@ -801,9 +1096,22 @@ function frameRect(c, x, y, w, h, p, lw = 6, fill = null) {
 
 function archDoor(c, x, y, w, h, p, glow) {
   c.save()
+  const r = w / 2
+  // soft halo shadow on the wall around the arch
+  c.save()
+  c.shadowColor = 'rgba(0,0,0,0.6)'
+  c.shadowBlur = 26
+  c.fillStyle = 'rgba(0,0,0,0.42)'
+  c.beginPath()
+  c.moveTo(x - 14, y + h + 8)
+  c.lineTo(x - 14, y + r - 4)
+  c.arc(x + r, y + r - 4, r + 14, Math.PI, 0)
+  c.lineTo(x + w + 14, y + h + 8)
+  c.closePath()
+  c.fill()
+  c.restore()
   // stone surround
   c.fillStyle = 'rgba(0,0,0,0.45)'
-  const r = w / 2
   c.beginPath()
   c.moveTo(x - 10, y + h + 4)
   c.lineTo(x - 10, y + r - 4)
@@ -1025,7 +1333,9 @@ export function drawEchoRoom(c, ew, hoverId, time) {
   c.fillStyle = p.dark
   c.fillRect(0, 0, 900, 560)
 
-  bricks(c, 0, 0, 900, 330, p, room.length * 7)
+  const wallTex = cachedTex('echo-wall:' + room, 900, 330, g => bricks(g, 0, 0, 900, 330, p, room.length * 7))
+  if (wallTex) c.drawImage(wallTex, 0, 0)
+  else bricks(c, 0, 0, 900, 330, p, room.length * 7)
   // dark gradient at the top of the wall
   const topG = c.createLinearGradient(0, 0, 0, 330)
   topG.addColorStop(0, 'rgba(0,0,0,0.5)')
@@ -1035,22 +1345,28 @@ export function drawEchoRoom(c, ew, hoverId, time) {
   c.fillRect(0, 0, 900, 330)
 
   // Room mood lighting (drawn over the brickwork, under the objects)
+  const flick = 0.5 + 0.5 * Math.sin(time / 170)
+  const flick2 = 0.5 + 0.5 * Math.sin(time / 97 + 1.7)
   if (room === 'hall') {
-    glowSpot(c, 546, 170, 430, 330, '255,190,110', 0.16)
+    glowSpot(c, 546, 170, 430, 330, '255,190,110', 0.15 + 0.03 * flick)
     glowSpot(c, 450, 450, 500, 240, '64,224,208', 0.06)
+    glowSpot(c, 300, 90, 520, 360, '255,236,200', 0.05)
   } else if (room === 'study') {
-    glowSpot(c, 385, 280, 360, 300, '255,140,70', 0.14)
-    glowSpot(c, 676, 210, 300, 280, '255,200,110', 0.20)
+    glowSpot(c, 385, 280, 380, 320, '255,140,70', 0.11 + 0.06 * flick)
+    glowSpot(c, 676, 210, 320, 300, '255,200,110', 0.18 + 0.03 * flick2)
   } else if (room === 'cellar') {
-    glowSpot(c, 460, 220, 440, 330, '110,205,170', 0.12)
-    glowSpot(c, 730, 240, 300, 320, '175,120,235', 0.13)
+    glowSpot(c, 460, 220, 440, 330, '110,205,170', 0.11 + 0.025 * flick2)
+    glowSpot(c, 730, 240, 300, 320, '175,120,235', fl.labOpen ? 0.16 + 0.04 * flick : 0.10)
   } else if (room === 'lab') {
-    glowSpot(c, 250, 250, 380, 330, '190,120,255', 0.15)
-    glowSpot(c, 748, 220, 310, 320, '160,110,255', 0.16)
+    glowSpot(c, 250, 250, 400, 340, '190,120,255', fl.machineOn ? 0.17 + 0.05 * flick : 0.10)
+    glowSpot(c, 748, 220, 320, 330, '160,110,255', fl.machineOn ? 0.18 + 0.05 * flick2 : 0.10)
   }
 
   if (room === 'hall') {
-    floor(c, p, 'stone')
+    drawFloorTex(c, room, p, 'stone')
+    // warm pool from the clock lamp + cool bounce from the teal accents
+    glowSpot(c, 546, 442, 250, 90, '255,190,110', 0.10 + 0.03 * flick)
+    glowSpot(c, 450, 446, 300, 70, '64,224,208', 0.05)
     // portrait with moulded frame
     frameRect(c, 88, 66, 112, 148, p, 8, '#1a2630')
     const pbg = c.createLinearGradient(100, 78, 100, 202)
@@ -1062,6 +1378,7 @@ export function drawEchoRoom(c, ew, hoverId, time) {
     c.imageSmoothingEnabled = false
     c.drawImage(aldenPortraitCanvas(), 104, 84, 80, 80)
     c.imageSmoothingEnabled = true
+    glassSheen(c, 100, 78, 88, 124, 0.1)
     // brass nameplate
     const plg = c.createLinearGradient(0, 190, 0, 202)
     plg.addColorStop(0, '#f0d38d')
@@ -1079,6 +1396,7 @@ export function drawEchoRoom(c, ew, hoverId, time) {
     dg.addColorStop(1, fl.studyOpen ? '#3a2414' : '#281a10')
     c.fillStyle = dg
     c.fillRect(312, 152, 92, 180)
+    woodGrain(c, 312, 152, 92, 180, 7, true, 0.2)
     // recessed wooden panels on the door
     c.strokeStyle = 'rgba(0,0,0,0.4)'
     c.lineWidth = 2
@@ -1123,6 +1441,7 @@ export function drawEchoRoom(c, ew, hoverId, time) {
     pgWin.addColorStop(1, '#1e120a')
     c.fillStyle = pgWin
     c.fillRect(524, 146, 44, 122)
+    glassSheen(c, 524, 146, 44, 122, 0.09)
     c.strokeStyle = p.trim
     c.lineWidth = 2
     c.strokeRect(524, 146, 44, 122)
@@ -1229,7 +1548,10 @@ export function drawEchoRoom(c, ew, hoverId, time) {
       c.fill()
     }
   } else if (room === 'study') {
-    floor(c, p, 'wood')
+    drawFloorTex(c, room, p, 'wood')
+    // lamp light and firelight pooling on the planks
+    glowSpot(c, 385, 438, 250, 90, '255,130,50', 0.13 + 0.05 * flick)
+    glowSpot(c, 676, 416, 230, 80, '255,200,110', 0.15)
     // rug with border
     c.fillStyle = 'rgba(0,0,0,0.3)'
     c.fillRect(336, 406, 260, 100)
@@ -1263,6 +1585,13 @@ export function drawEchoRoom(c, ew, hoverId, time) {
         const col = bookColors[Math.floor(hash(bx, s, 31) * bookColors.length)]
         c.fillStyle = col
         c.fillRect(bx, 74 + s * 51 + 49 - bh, bw, bh)
+        // gilded spine bands and cream page block
+        const topY = 74 + s * 51 + 49 - bh
+        c.fillStyle = 'rgba(255,230,170,0.26)'
+        c.fillRect(bx + 1, topY + 5, bw - 2, 1.6)
+        c.fillRect(bx + 1, topY + bh - 5, bw - 2, 1.6)
+        c.fillStyle = 'rgba(244,234,206,0.5)'
+        c.fillRect(bx + 1.5, topY - 1.2, bw - 3, 1.8)
         // spine highlight and shadow
         c.fillStyle = 'rgba(255,255,255,0.14)'
         c.fillRect(bx, 74 + s * 51 + 49 - bh, 1.6, bh)
@@ -1306,7 +1635,7 @@ export function drawEchoRoom(c, ew, hoverId, time) {
 
     // fireplace
     frameRect(c, 296, 140, 178, 192, p, 8, '#1c130d')
-    glowSpot(c, 385, 300, 150, 120, '255,130,50', 0.18)
+    glowSpot(c, 385, 300, 170, 130, '255,130,50', 0.14 + 0.08 * flick)
     const fire = c.createRadialGradient(385, 320, 8, 385, 280, 100)
     fire.addColorStop(0, '#1a0d08')
     fire.addColorStop(0.6, '#120906')
@@ -1350,6 +1679,14 @@ export function drawEchoRoom(c, ew, hoverId, time) {
       c.fillRect(384, 314, 12, 5)
       c.shadowBlur = 0
     }
+    // embers drifting up from the logs
+    for (let i = 0; i < 9; i++) {
+      const ph = (time / 1500 + i / 9) % 1
+      const ex = 362 + hash(i, 2, 61) * 54 + Math.sin(time / 260 + i * 2) * 6
+      const ey = 312 - ph * 96
+      c.fillStyle = `rgba(255,${140 + i * 9},60,${(1 - ph) * 0.75})`
+      c.fillRect(ex, ey, 2, 2)
+    }
     // mantel items
     c.fillStyle = '#8f5ac8'
     c.fillRect(318, 122, 22, 18)
@@ -1359,16 +1696,19 @@ export function drawEchoRoom(c, ew, hoverId, time) {
     c.fillRect(420, 126, 30, 14)
 
     // desk + drawer
+    castShadow(c, 490, 226, 234, 110, 16, 0.36)
     const deskG = c.createLinearGradient(500, 236, 500, 336)
     deskG.addColorStop(0, '#5d3c24')
     deskG.addColorStop(1, '#33200f')
     c.fillStyle = deskG
     c.fillRect(500, 236, 214, 100)
+    woodGrain(c, 500, 236, 214, 100, 9, false, 0.22)
     const topG2 = c.createLinearGradient(490, 226, 490, 244)
     topG2.addColorStop(0, '#7a5232')
     topG2.addColorStop(1, '#4a2f1c')
     c.fillStyle = topG2
     c.fillRect(490, 226, 234, 18)
+    woodGrain(c, 490, 226, 234, 16, 15, false, 0.18)
     c.fillStyle = 'rgba(255,225,170,0.2)'
     c.fillRect(490, 226, 234, 2)
     c.strokeStyle = '#2a1a0e'
@@ -1448,6 +1788,7 @@ export function drawEchoRoom(c, ew, hoverId, time) {
     dh.addColorStop(1, '#38221a')
     c.fillStyle = dh
     c.fillRect(812, 166, 68, 166)
+    woodGrain(c, 812, 166, 68, 166, 11, true, 0.2)
     c.strokeStyle = 'rgba(0,0,0,0.35)'
     c.lineWidth = 2
     c.strokeRect(822, 184, 48, 56)
@@ -1464,7 +1805,10 @@ export function drawEchoRoom(c, ew, hoverId, time) {
     c.arc(869, 251, 2, 0, Math.PI * 2)
     c.fill()
   } else if (room === 'cellar') {
-    floor(c, p, 'stone')
+    drawFloorTex(c, room, p, 'stone')
+    // rune glow and lab doorway light reflected on the wet flagstones
+    glowSpot(c, 460, 440, 300, 90, '110,205,170', 0.07 + 0.02 * flick2)
+    glowSpot(c, 726, 440, 270, 90, '175,120,235', fl.labOpen ? 0.11 + 0.04 * flick : 0.05)
     // damp moss patches and small puddles
     for (let i = 0; i < 12; i++) {
       c.fillStyle = `rgba(84,150,104,${0.1 + hash(i, 1, 3) * 0.15})`
@@ -1483,14 +1827,25 @@ export function drawEchoRoom(c, ew, hoverId, time) {
       c.ellipse(px - pw * 0.15, py - 1, pw * 0.5, pw * 0.1, 0, 0, Math.PI * 2)
       c.stroke()
     }
+    // slow drips rippling one of the puddles
+    for (let i = 0; i < 3; i++) {
+      const ph = (time / 2600 + i / 3) % 1
+      c.strokeStyle = `rgba(170,240,230,${(1 - ph) * 0.28})`
+      c.lineWidth = 1
+      c.beginPath()
+      c.ellipse(250, 520, 14 + ph * 62, (14 + ph * 62) * 0.22, 0, 0, Math.PI * 2)
+      c.stroke()
+    }
     // barrel with staves and hoops
     const barG = c.createLinearGradient(770, 0, 854, 0)
     barG.addColorStop(0, '#241a10')
     barG.addColorStop(0.35, '#4a3724')
     barG.addColorStop(0.7, '#33251a')
     barG.addColorStop(1, '#1c140c')
+    castShadow(c, 754, 356, 116, 112, 16, 0.36)
     c.fillStyle = barG
     c.fillRect(770, 356, 84, 110)
+    woodGrain(c, 770, 356, 84, 110, 13, true, 0.22)
     c.strokeStyle = 'rgba(0,0,0,0.4)'
     c.lineWidth = 1.5
     for (let i = 1; i < 5; i++) {
@@ -1526,7 +1881,7 @@ export function drawEchoRoom(c, ew, hoverId, time) {
       ['eye', 540]
     ]
     for (const [sym, x] of runes) {
-      glowSpot(c, x + 31, 154, 74, 84, '255,225,120', fl.labOpen ? 0.22 : 0.05)
+      glowSpot(c, x + 31, 154, 74, 84, '255,225,120', fl.labOpen ? 0.19 + 0.08 * flick : 0.05)
       frameRect(c, x, 112, 62, 84, p, 6, '#1a2726')
       const plate = c.createRadialGradient(x + 31, 154, 3, x + 31, 154, 40)
       plate.addColorStop(0, fl.labOpen ? 'rgba(255,230,109,0.22)' : 'rgba(120,170,150,0.10)')
@@ -1565,8 +1920,10 @@ export function drawEchoRoom(c, ew, hoverId, time) {
     chestG.addColorStop(0, '#6b4729')
     chestG.addColorStop(0.4, '#4a2f1c')
     chestG.addColorStop(1, '#2e1d10')
+    castShadow(c, cx - 6, cy + 20, 172, 100, 16, 0.36)
     c.fillStyle = chestG
     c.fillRect(cx, cy + 28, 160, 88)
+    woodGrain(c, cx, cy + 28, 160, 88, 17, false, 0.2)
     const lidG = c.createLinearGradient(0, cy + 20, 0, cy + 44)
     lidG.addColorStop(0, '#7a5232')
     lidG.addColorStop(1, '#4a2f1c')
@@ -1614,7 +1971,10 @@ export function drawEchoRoom(c, ew, hoverId, time) {
       c.fillRect(cx + 77, cy + 38, 6, 10)
     }
   } else if (room === 'lab') {
-    floor(c, p, 'tile')
+    drawFloorTex(c, room, p, 'tile')
+    // violet glow from the machine and the glass column on the polished tiles
+    glowSpot(c, 248, 440, 260, 90, '190,120,255', fl.machineOn ? 0.12 + 0.04 * flick : 0.06)
+    glowSpot(c, 748, 436, 270, 90, '160,110,255', fl.machineOn ? 0.14 + 0.04 * flick2 : 0.06)
     // wall pipes
     c.strokeStyle = '#5a4a85'
     c.lineWidth = 8
@@ -1641,8 +2001,24 @@ export function drawEchoRoom(c, ew, hoverId, time) {
     machG.addColorStop(0, '#3a2e63')
     machG.addColorStop(0.5, '#2a2148')
     machG.addColorStop(1, '#1a1430')
+    castShadow(c, 148, 146, 200, 186, 18, 0.4)
     c.fillStyle = machG
     c.fillRect(160, 160, 176, 172)
+    // brushed metal sheen across the housing
+    const mSheen = c.createLinearGradient(160, 160, 336, 332)
+    mSheen.addColorStop(0, 'rgba(255,255,255,0.14)')
+    mSheen.addColorStop(0.35, 'rgba(255,255,255,0.02)')
+    mSheen.addColorStop(0.65, 'rgba(255,255,255,0.06)')
+    mSheen.addColorStop(1, 'rgba(0,0,0,0.18)')
+    c.fillStyle = mSheen
+    c.fillRect(160, 160, 176, 172)
+    // panel seams
+    c.strokeStyle = 'rgba(0,0,0,0.28)'
+    c.lineWidth = 1.5
+    c.strokeRect(172, 198, 152, 120)
+    c.strokeStyle = 'rgba(255,255,255,0.08)'
+    c.lineWidth = 1
+    c.strokeRect(173, 199, 150, 118)
     const machTop = c.createLinearGradient(0, 146, 0, 172)
     machTop.addColorStop(0, '#5a4a8c')
     machTop.addColorStop(1, '#33285a')
@@ -1788,6 +2164,22 @@ export function drawEchoRoom(c, ew, hoverId, time) {
     tg.addColorStop(1, 'rgba(150,90,200,0.14)')
     c.fillStyle = fl.machineOn ? tg : 'rgba(120,120,150,0.14)'
     c.fillRect(690, 150, 116, 150)
+    glassSheen(c, 690, 150, 116, 150, 0.1)
+    if (fl.machineOn) {
+      // scanning light band sliding down the glass column
+      c.save()
+      c.beginPath()
+      c.rect(690, 150, 116, 150)
+      c.clip()
+      const sy = 130 + ((time / 6) % 170)
+      const scanG = c.createLinearGradient(0, sy, 0, sy + 26)
+      scanG.addColorStop(0, 'rgba(255,235,255,0)')
+      scanG.addColorStop(0.5, 'rgba(255,235,255,0.22)')
+      scanG.addColorStop(1, 'rgba(255,235,255,0)')
+      c.fillStyle = scanG
+      c.fillRect(690, sy, 116, 26)
+      c.restore()
+    }
     if (fl.machineOn) {
       for (let i = 0; i < 7; i++) {
         const by = 280 - ((time / 16 + i * 37) % 120)
@@ -1888,7 +2280,8 @@ export function drawEchoRoom(c, ew, hoverId, time) {
         c.stroke()
       }
     }
-    floor(c, p, 'stone')
+    drawFloorTex(c, room, p, 'stone')
+    glowSpot(c, 344, 442, 240, 84, '180,200,255', 0.09)
     c.fillStyle = 'rgba(5,8,19,0.45)'
     c.fillRect(0, 0, 900, 330)
     // re-draw the window above the overlay
@@ -2117,6 +2510,23 @@ export function drawEchoRoom(c, ew, hoverId, time) {
   }
 
   trimLine(c, p)
+
+  // film grain + lens texture for a photographic finish
+  const grain = cachedTex('echo-grain', 900, 560, g => {
+    g.clearRect(0, 0, 900, 560)
+    for (let i = 0; i < 9000; i++) {
+      const gx = hash(i, 1, 211) * 900
+      const gy = hash(i, 2, 223) * 560
+      g.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.07)'
+      g.fillRect(gx, gy, 1.5, 1.5)
+    }
+  })
+  if (grain) {
+    c.save()
+    c.globalAlpha = 0.55
+    c.drawImage(grain, 0, 0)
+    c.restore()
+  }
 
   // drifting dust in the room light
   const dustRgb = room === 'hall' ? '220,230,255' : room === 'study' ? '255,220,170' : room === 'cellar' ? '160,230,210' : room === 'lab' ? '220,180,255' : '200,220,255'
@@ -2348,13 +2758,15 @@ export function createEchoWing({ sfx, onChange, onBonds, onClose } = {}) {
     if (!st || !itemsEl) return
     const data = echoWingState(st)
     const slots = []
-    for (let i = 0; i < 9; i++) {
+    const slotCount = Math.max(9, data.items.length)
+    for (let i = 0; i < slotCount; i++) {
       const id = data.items[i]
       if (!id) {
         slots.push(`<div class="echo-slot empty"><span class="slot-key">${i + 1}</span></div>`)
         continue
       }
       const it = ECHO_ITEMS[id]
+      if (!it) continue
       const name = settings.lang === 'en' ? it.en : it.vi
       const desc = settings.lang === 'en' ? it.enDesc : it.viDesc
       slots.push(

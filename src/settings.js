@@ -8,7 +8,7 @@
 
 export const SETTINGS_KEY = 'parallax-settings-v4'
 
-const DEFAULTS = Object.freeze({ lang: 'vi', quality: 'high', crt: true, sound: true })
+const DEFAULTS = Object.freeze({ lang: 'vi', quality: 'high', crt: true, sound: true, fx: 'full' })
 
 function readStore() {
   try {
@@ -25,7 +25,8 @@ function normalize(raw) {
     lang: src.lang === 'en' ? 'en' : 'vi',
     quality: src.quality === 'low' ? 'low' : 'high',
     crt: src.crt !== false,
-    sound: src.sound !== false
+    sound: src.sound !== false,
+    fx: src.fx === 'low' ? 'low' : 'full'
   }
 }
 
@@ -53,8 +54,9 @@ const STR = {
     'topbar.load': 'TẢI',
     'topbar.history': 'LỊCH SỬ',
     'topbar.archive': 'HỒ SƠ',
+    'topbar.levels': 'MÀN CHƠI',
     'topbar.menu': 'MENU',
-    'topbar.settings': '⚙ CÀI ĐẶT',
+    'topbar.settings': '◫ CÀI ĐẶT',
     'topbar.coopTitle': 'Bật / tắt người chơi thứ hai',
 
     'hud.time': 'TIME',
@@ -74,6 +76,30 @@ const STR = {
     'hud.lost': 'MẤT',
     'hud.down': 'NGÃ',
     'hud.invuln': 'BẤT KHẢ XÂM PHẠM',
+    'hud.hardcore': 'HARDCORE',
+
+    'hc.badge': 'HARDCORE',
+    'hc.protocol': 'NIGHTMARE PROTOCOL',
+    'hc.enraged': 'CUỒNG NỘ',
+
+    'boss.warningTitle': 'DIMENSIONAL PRISON ACTIVATED',
+    'boss.warningSub': 'DIMENSIONAL SHIFT: SEALED',
+    'boss.chargingTitle': 'DIMENSIONAL PRISON // CHARGING',
+    'boss.chargingSub': 'KẾT GIỚI ĐANG HÌNH THÀNH',
+
+    'shift.ready': 'SẴN SÀNG',
+    'shift.sealed': 'SEALED',
+    'shift.prisonSealed': 'Dimensional Prison đang khóa chuyển thế giới',
+    'shift.cooldownTip': 'Đang hồi chuyển thế giới',
+    'shift.readyTip': 'Có thể chuyển thế giới',
+
+    'jailer.victoryKicker': 'CINEMATIC EXECUTION COMPLETE',
+    'jailer.victoryTitle': 'THE JAILER HAS FALLEN',
+    'jailer.victorySub': 'THE PRISON IS NO MORE.',
+    'jailer.continueTag': 'VICTORY // EXECUTION',
+    'jailer.continueTitle': 'QUẢN NGỤC ĐÃ NGÃ',
+    'jailer.continueText': 'THE JAILER HAS FALLEN — THE PRISON IS NO MORE.\n\nNhấn để trở về lối thoát.',
+    'jailer.continueBtn': 'QUAY VỀ LỐI THOÁT [R]',
 
     'footer.p1': 'WASD · SPACE chém · SHIFT lướt · F tương tác · E thế giới',
     'footer.p2': '←↑↓→ · . bắn · / lướt · , tương tác · ; thế giới',
@@ -83,16 +109,25 @@ const STR = {
     'sound.on': 'ÂM THANH: BẬT',
     'sound.off': 'ÂM THANH: TẮT',
 
-    'menu.sub': 'THE FRACTURED REALITY // v4.4 FLAGSHIP',
+    'menu.sub': 'THE FRACTURED REALITY // AWAKENING PROTOCOL',
     'menu.continue': 'TIẾP TỤC',
     'menu.solo': 'CHƠI MỚI // 1 NGƯỜI',
     'menu.coop': 'CHƠI MỚI // 2 NGƯỜI CÙNG MÁY',
-    'menu.settings': '⚙ CÀI ĐẶT // NGÔN NGỮ & ĐỒ HỌA',
+    'menu.hardcore': 'HARDCORE // NIGHTMARE',
+    'menu.character': 'HỒ SƠ NHÂN VẬT',
+    'menu.settings': '◫ CÀI ĐẶT // NGÔN NGỮ & ĐỒ HỌA',
     'menu.echo': 'KHÁM PHÁ KHU ECHO // GIẢI ĐỐ TÚI ĐỒ',
-    'menu.bonds': '♥ HỒ SƠ NHÂN VẬT // TÌNH CẢM',
+    'menu.bonds': '◈ HỒ SƠ NHÂN VẬT // TÌNH CẢM',
+    'menu.levels': 'MÀN CHƠI // TIẾN TRÌNH',
+    'menu.exit': 'THOÁT',
+    'menu.exitHint': 'Đang trong trận // nhấn ESC để trở lại',
+    'menu.ctl1f': 'xưng thực (khi đủ tích lũy)',
+    'menu.ctl2f': 'không có phím xưng thực',
+    'menu.kicker': 'DIMENSIONAL CONTAINMENT SYSTEM',
+    'menu.hcNote': 'Cực khó: AI nhanh hơn, ít hồi phục hơn, Quản Ngục có thêm giai đoạn.',
 
-    'echo.bonds': '♥ HỒ SƠ NHÂN VẬT',
-    'echo.close': 'RỜI KHU ECHO ✕',
+    'echo.bonds': '◈ HỒ SƠ NHÂN VẬT',
+    'echo.close': '◫ RỜI KHU ECHO',
     'echo.map': 'BẢN ĐỒ KHU ECHO',
     'echo.inv': 'TÚI ĐỒ',
     'echo.invHint': 'Chọn một món đồ rồi bấm vào cảnh để dùng. Chọn hai món để ghép lại.',
@@ -104,7 +139,7 @@ const STR = {
     'echo.intro':
       'Bạn bước vào một cánh nhà không có trên bản đồ cơ sở. Không khí lạnh, phảng phất mùi tro và giấy cũ. Có tiếng gì đó rất khẽ, như tiếng thở của một người đã chờ rất lâu.',
 
-    'bonds.open': '♥ HỒ SƠ NHÂN VẬT',
+    'bonds.open': '◈ HỒ SƠ NHÂN VẬT',
     'bonds.openNote': 'Xem niềm tin và kỷ niệm của 5 nhân vật. Mở kỷ niệm trong Khu Echo.',
     'bonds.title': 'HỒ SƠ NHÂN VẬT // TÌNH CẢM & KỶ NIỆM',
     'bonds.intro':
@@ -164,11 +199,12 @@ const STR = {
     'ending.checkpoint': 'QUAY LẠI BƯỚC NGOẶT',
     'ending.archive': 'XEM HỒ SƠ KẾT THÚC',
 
-    'modal.close': 'ĐÓNG ✕',
+    'modal.close': '◫ ĐÓNG',
     'modal.historyTitle': 'LỊCH SỬ HỘI THOẠI',
     'modal.archiveTitle': 'HỒ SƠ KẾT THÚC // PARALLAX ARCHIVE',
     'modal.settingsTitle': 'CÀI ĐẶT // NGÔN NGỮ & ĐỒ HỌA',
     'modal.bondsTitle': 'HỒ SƠ NHÂN VẬT // TÌNH CẢM & KỶ NIỆM',
+    'modal.levelsTitle': 'MÀN CHƠI // TIẾN TRÌNH & MỞ KHÓA',
     'history.empty': 'Chưa có lời thoại nào. Cứ bắt đầu khám phá đi.',
     'history.chapter': 'CHƯƠNG {n}',
 
@@ -228,6 +264,10 @@ const STR = {
     'set.crtNote': 'Lớp quét ngang mờ phủ toàn màn hình.',
     'set.sound': 'Âm thanh',
     'set.soundNote': 'Nhạc và hiệu ứng âm thanh tổng hợp trực tiếp trong trình duyệt.',
+    'set.fx': 'Cường độ hiệu ứng',
+    'set.fxNote': 'Giảm rung màn hình, lóe sáng và hạt để dễ chịu hơn khi chơi lâu.',
+    'set.fxFull': 'Đầy đủ',
+    'set.fxLow': 'Giảm nhẹ',
     'set.on': 'BẬT',
     'set.off': 'TẮT',
     'set.done': 'XONG',
@@ -253,8 +293,9 @@ const STR = {
     'topbar.load': 'LOAD',
     'topbar.history': 'HISTORY',
     'topbar.archive': 'ARCHIVE',
+    'topbar.levels': 'LEVELS',
     'topbar.menu': 'MENU',
-    'topbar.settings': '⚙ SETTINGS',
+    'topbar.settings': '◫ SETTINGS',
     'topbar.coopTitle': 'Turn the second player on / off',
 
     'hud.time': 'TIME',
@@ -274,6 +315,30 @@ const STR = {
     'hud.lost': 'LOST',
     'hud.down': 'DOWN',
     'hud.invuln': 'INVULNERABLE',
+    'hud.hardcore': 'HARDCORE',
+
+    'hc.badge': 'HARDCORE',
+    'hc.protocol': 'NIGHTMARE PROTOCOL',
+    'hc.enraged': 'ENRAGED',
+
+    'boss.warningTitle': 'DIMENSIONAL PRISON ACTIVATED',
+    'boss.warningSub': 'DIMENSIONAL SHIFT: SEALED',
+    'boss.chargingTitle': 'DIMENSIONAL PRISON // CHARGING',
+    'boss.chargingSub': 'THE BARRIER IS FORMING',
+
+    'shift.ready': 'READY',
+    'shift.sealed': 'SEALED',
+    'shift.prisonSealed': 'Dimensional Prison seals world-shift',
+    'shift.cooldownTip': 'World-shift is cooling down',
+    'shift.readyTip': 'World-shift is ready',
+
+    'jailer.victoryKicker': 'CINEMATIC EXECUTION COMPLETE',
+    'jailer.victoryTitle': 'THE JAILER HAS FALLEN',
+    'jailer.victorySub': 'THE PRISON IS NO MORE.',
+    'jailer.continueTag': 'VICTORY // EXECUTION',
+    'jailer.continueTitle': 'THE JAILER HAS FALLEN',
+    'jailer.continueText': 'THE JAILER HAS FALLEN — THE PRISON IS NO MORE.\n\nContinue back to the exit.',
+    'jailer.continueBtn': 'RETURN TO THE EXIT [R]',
 
     'footer.p1': 'WASD · SPACE slash · SHIFT dash · F interact · E world',
     'footer.p2': '←↑↓→ · . shoot · / dash · , interact · ; world',
@@ -283,16 +348,25 @@ const STR = {
     'sound.on': 'SOUND: ON',
     'sound.off': 'SOUND: OFF',
 
-    'menu.sub': 'THE FRACTURED REALITY // v4.4 FLAGSHIP',
+    'menu.sub': 'THE FRACTURED REALITY // AWAKENING PROTOCOL',
     'menu.continue': 'CONTINUE',
     'menu.solo': 'NEW GAME // 1 PLAYER',
+    'menu.hardcore': 'HARDCORE // NIGHTMARE',
+    'menu.character': 'CHARACTER',
+    'menu.exit': 'EXIT',
+    'menu.exitHint': 'In a run // press ESC to return',
+    'menu.ctl1f': 'True Awakening (when charged)',
+    'menu.ctl2f': 'no awakening key',
+    'menu.kicker': 'DIMENSIONAL CONTAINMENT SYSTEM',
+    'menu.hcNote': 'Extreme: faster AI, less healing, extra Warden phases.',
     'menu.coop': 'NEW GAME // 2 PLAYERS LOCAL',
-    'menu.settings': '⚙ SETTINGS // LANGUAGE & GRAPHICS',
+    'menu.settings': '◫ SETTINGS // LANGUAGE & GRAPHICS',
     'menu.echo': 'EXPLORE THE ECHO WING // INVENTORY PUZZLES',
-    'menu.bonds': '♥ CHARACTER BONDS // AFFECTION',
+    'menu.bonds': '◈ CHARACTER BONDS // AFFECTION',
+    'menu.levels': 'LEVELS // PROGRESS',
 
-    'echo.bonds': '♥ CHARACTER BONDS',
-    'echo.close': 'LEAVE THE ECHO WING ✕',
+    'echo.bonds': '◈ CHARACTER BONDS',
+    'echo.close': '◫ LEAVE THE ECHO WING',
     'echo.map': 'ECHO WING MAP',
     'echo.inv': 'INVENTORY',
     'echo.invHint': 'Select an item, then click the scene to use it. Select two items to combine them.',
@@ -304,7 +378,7 @@ const STR = {
     'echo.intro':
       'You step into the Echo Wing — a side of the facility that is on no map. Five rooms connect through doors and stairs. Click objects to examine them, pick items into your inventory, then use or combine them to open the way. Gifts you find can be offered at the Memory Altar in the Observatory to unlock each character\'s personal memory.',
 
-    'bonds.open': '♥ CHARACTER BONDS',
+    'bonds.open': '◈ CHARACTER BONDS',
     'bonds.openNote': 'See the trust and memories of the 5 characters. Unlock memories in the Echo Wing.',
     'bonds.title': 'CHARACTER BONDS // AFFECTION & MEMORIES',
     'bonds.intro':
@@ -364,11 +438,12 @@ const STR = {
     'ending.checkpoint': 'RETURN TO THE TURNING POINT',
     'ending.archive': 'OPEN ENDING ARCHIVE',
 
-    'modal.close': 'CLOSE ✕',
+    'modal.close': '◫ CLOSE',
     'modal.historyTitle': 'DIALOGUE HISTORY',
     'modal.archiveTitle': 'ENDING ARCHIVE // PARALLAX ARCHIVE',
     'modal.settingsTitle': 'SETTINGS // LANGUAGE & GRAPHICS',
     'modal.bondsTitle': 'CHARACTER BONDS // AFFECTION & MEMORIES',
+    'modal.levelsTitle': 'LEVELS // PROGRESS & UNLOCK',
     'history.empty': 'No dialogue yet. Start exploring.',
     'history.chapter': 'CHAPTER {n}',
 
@@ -428,6 +503,10 @@ const STR = {
     'set.crtNote': 'A faint horizontal scanline layer over the whole screen.',
     'set.sound': 'Sound',
     'set.soundNote': 'Music and sound effects are synthesised live in the browser.',
+    'set.fx': 'Effect intensity',
+    'set.fxNote': 'Reduces screen shake, flashes and particles for longer sessions.',
+    'set.fxFull': 'Full',
+    'set.fxLow': 'Reduced',
     'set.on': 'ON',
     'set.off': 'OFF',
     'set.done': 'DONE',
@@ -489,5 +568,8 @@ export function applyBodySettings() {
   if (typeof document === 'undefined' || !document.body) return
   document.body.classList.toggle('no-crt', !settings.crt)
   document.body.classList.toggle('q-low', settings.quality === 'low')
+  document.body.classList.toggle('fx-low', settings.fx === 'low')
+  // Combat body flags (last-stand / awakened / prison / hc) are owned by the live
+  // combat loop in main.js; settings must not touch them.
   document.documentElement.setAttribute('lang', settings.lang)
 }

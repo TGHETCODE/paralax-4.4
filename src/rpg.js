@@ -327,16 +327,43 @@ function torchBase(ctx, x, y, wi, detail) {
   }
 }
 
+const torchGlowCache = new Map()
+
+function torchGlowSprite(rgb) {
+  if (typeof document === 'undefined') return null
+  let cv = torchGlowCache.get(rgb)
+  if (!cv) {
+    cv = document.createElement('canvas')
+    cv.width = cv.height = 128
+    const g = cv.getContext('2d')
+    const gr = g.createRadialGradient(64, 64, 2, 64, 64, 64)
+    gr.addColorStop(0, `rgba(${rgb},0.55)`)
+    gr.addColorStop(1, `rgba(${rgb},0)`)
+    g.fillStyle = gr
+    g.fillRect(0, 0, 128, 128)
+    torchGlowCache.set(rgb, cv)
+  }
+  return cv
+}
+
 export function drawTorchFlame(ctx, x, y, wi, frame, detail = true) {
   const p = PAL[wi === 1 ? 1 : 0]
   const f = Math.sin(frame * 0.22 + x) * 0.5 + Math.sin(frame * 0.37 + x * 0.3) * 0.5
   const r = detail ? 1 : 0.8
   ctx.save()
-  const g = ctx.createRadialGradient(x, y - 8, 2, x, y - 8, 56 * r)
-  g.addColorStop(0, `rgba(${p.torch},0.34)`)
-  g.addColorStop(1, `rgba(${p.torch},0)`)
-  ctx.fillStyle = g
-  ctx.fillRect(x - 60 * r, y - 68 * r, 120 * r, 120 * r)
+  // Cached glow sprite: no gradient allocation on every torch, every frame.
+  const spr = torchGlowSprite(p.torch)
+  if (spr) {
+    ctx.globalAlpha = 0.62
+    ctx.drawImage(spr, x - 60 * r, y - 68 * r, 120 * r, 120 * r)
+    ctx.globalAlpha = 1
+  } else {
+    const g = ctx.createRadialGradient(x, y - 8, 2, x, y - 8, 56 * r)
+    g.addColorStop(0, `rgba(${p.torch},0.34)`)
+    g.addColorStop(1, `rgba(${p.torch},0)`)
+    ctx.fillStyle = g
+    ctx.fillRect(x - 60 * r, y - 68 * r, 120 * r, 120 * r)
+  }
 
   // outer flame
   ctx.fillStyle = wi === 1 ? '#b86bff' : '#ff9b3d'
@@ -456,6 +483,45 @@ export function drawArenaBackdrop(c, w, wi, detail = true) {
     runeCircle(c, 450, 280, 108, p.glow, 0.2, 0)
   }
 
+  // Layered depth: tall lancet windows on the back wall and soft light
+  // shafts slanting down to the floor. Baked once, so the cost stays zero.
+  if (detail) {
+    c.save()
+    c.globalCompositeOperation = 'lighter'
+    for (const [wx, wh] of [[290, 62], [450, 78], [610, 62]]) {
+      const wg = c.createLinearGradient(0, 34, 0, 34 + wh)
+      wg.addColorStop(0, wi === 1 ? 'rgba(215,138,255,0.22)' : 'rgba(64,224,208,0.16)')
+      wg.addColorStop(0.55, wi === 1 ? 'rgba(140,80,220,0.10)' : 'rgba(80,180,190,0.08)')
+      wg.addColorStop(1, 'rgba(0,0,0,0)')
+      c.fillStyle = wg
+      c.beginPath()
+      c.moveTo(wx - 15, 34)
+      c.lineTo(wx + 15, 34)
+      c.lineTo(wx + 15, 34 + wh - 12)
+      c.quadraticCurveTo(wx, 34 + wh + 4, wx - 15, 34 + wh - 12)
+      c.closePath()
+      c.fill()
+      c.strokeStyle = p.glow
+      c.globalAlpha = 0.22
+      c.lineWidth = 1.4
+      c.stroke()
+      c.globalAlpha = 1
+      // light shaft spreading toward the floor
+      const sg = c.createLinearGradient(wx, 40, wx, 430)
+      sg.addColorStop(0, wi === 1 ? 'rgba(190,120,255,0.13)' : 'rgba(100,220,230,0.11)')
+      sg.addColorStop(1, 'rgba(0,0,0,0)')
+      c.fillStyle = sg
+      c.beginPath()
+      c.moveTo(wx - 14, 40)
+      c.lineTo(wx + 14, 40)
+      c.lineTo(wx + 72, 430)
+      c.lineTo(wx - 72, 430)
+      c.closePath()
+      c.fill()
+    }
+    c.restore()
+  }
+
   // wall torches (baked glow; flames are animated in draw)
   for (const tx of TORCHES) {
     torchBase(c, tx, TORCH_Y, world, detail)
@@ -530,6 +596,15 @@ export function drawArenaBackdrop(c, w, wi, detail = true) {
     c.fillRect(mx - 2, my - 2, 4, 4)
     c.globalAlpha = 1
   }
+
+  // Baked atmosphere: a faint vignette and corner shade that push the
+  // arena back and make the animated lighting in front read with depth.
+  const vg = c.createRadialGradient(450, 280, 210, 450, 280, 560)
+  vg.addColorStop(0, 'rgba(0,0,0,0)')
+  vg.addColorStop(0.72, 'rgba(0,0,0,0.12)')
+  vg.addColorStop(1, 'rgba(0,0,0,0.46)')
+  c.fillStyle = vg
+  c.fillRect(0, 0, 900, 560)
 }
 
 /* -------------------------------------------------------------------------- */
@@ -554,8 +629,6 @@ export function drawRedBlock(ctx, r, wi, frame) {
   const cx = r.x + r.w / 2
   const cy = r.y + Math.min(r.h / 2, 34)
   ctx.strokeStyle = '#ff7a8c'
-  ctx.shadowColor = '#ff5268'
-  ctx.shadowBlur = 10
   ctx.globalAlpha = pulse
   ctx.lineWidth = 2
   ctx.beginPath()
@@ -593,13 +666,10 @@ export function drawGateProp(ctx, g, label, wi, frame) {
   // red locking seal
   const cx = g.x + g.w / 2
   const cy = 235
-  ctx.shadowColor = '#ff5268'
-  ctx.shadowBlur = 16
   ctx.fillStyle = '#7a2330'
   ctx.beginPath()
   ctx.arc(cx, cy, 19, 0, TAU)
   ctx.fill()
-  ctx.shadowBlur = 0
   ctx.strokeStyle = p.trim
   ctx.lineWidth = 3
   ctx.beginPath()
@@ -685,11 +755,8 @@ export function drawExitDoorProp(ctx, door, open, wi, frame) {
     ctx.fillStyle = g
     ctx.fill()
     ctx.strokeStyle = '#54e38e'
-    ctx.shadowColor = '#54e38e'
-    ctx.shadowBlur = 16
     ctx.lineWidth = 2
     ctx.stroke()
-    ctx.shadowBlur = 0
     // inner steps
     ctx.fillStyle = 'rgba(255,255,255,0.35)'
     for (let i = 0; i < 3; i++) {
@@ -784,12 +851,9 @@ export function drawTerminalProp(ctx, t, color, read, locked, frame) {
 
   // glowing rune screen
   ctx.fillStyle = color
-  ctx.shadowColor = color
-  ctx.shadowBlur = read ? 4 : 12
   ctx.globalAlpha = read ? 0.5 : 1
   ctx.fillRect(-10, -17, 20, 12)
   ctx.globalAlpha = 1
-  ctx.shadowBlur = 0
   // screen lines
   ctx.fillStyle = 'rgba(4,10,16,0.75)'
   for (let i = 0; i < 3; i++) ctx.fillRect(-7, -15 + i * 3.5, 9 + ((i * 5 + 3) % 8), 1.2)
@@ -872,12 +936,9 @@ export function drawSwitchProp(ctx, sw, on, wi, frame) {
   ctx.translate(0, 6)
   ctx.rotate(on ? 0.55 : -0.55)
   ctx.fillStyle = on ? '#54e38e' : '#ffe66d'
-  ctx.shadowColor = ctx.fillStyle
-  ctx.shadowBlur = on ? 10 : 6 + pulse * 10
   ctx.beginPath()
   ctx.arc(0, -28, 6, 0, TAU)
   ctx.fill()
-  ctx.shadowBlur = 0
   ctx.fillStyle = 'rgba(255,255,255,0.6)'
   ctx.beginPath()
   ctx.arc(-2, -30, 2, 0, TAU)
@@ -911,14 +972,20 @@ export function riftStoneBlock(ctx, s, wi, glow, label, detail = true) {
   ctx.fillStyle = 'rgba(0,0,0,0.4)'
   ctx.fillRect(s.x + 3, s.y + s.h - 5, s.w - 6, 3)
   if (label) {
-    ctx.font = 'bold 9px ui-monospace, Consolas, monospace'
+    ctx.font = 'bold 8px ui-monospace, Consolas, monospace'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     const tw = ctx.measureText(label).width + 10
-    ctx.fillStyle = 'rgba(5,8,15,0.72)'
-    ctx.fillRect(s.x + s.w / 2 - tw / 2, s.y + s.h / 2 - 8, tw, 14)
-    ctx.fillStyle = 'rgba(240,248,255,0.9)'
-    ctx.fillText(label, s.x + s.w / 2, s.y + s.h / 2)
+    const lx = Math.max(tw / 2 + 6, Math.min(414 - tw / 2, s.x + s.w / 2))
+    let ly = s.y + s.h + 10
+    if (ly > 520 - 24) ly = s.y - 10
+    ctx.fillStyle = 'rgba(5,8,15,0.84)'
+    ctx.fillRect(lx - tw / 2, ly - 7, tw, 14)
+    ctx.strokeStyle = 'rgba(201,163,90,0.5)'
+    ctx.lineWidth = 1
+    ctx.strokeRect(lx - tw / 2 + 0.5, ly - 6.5, tw - 1, 13)
+    ctx.fillStyle = 'rgba(240,248,255,0.94)'
+    ctx.fillText(label, lx, ly + 0.5)
   }
   ctx.restore()
 }

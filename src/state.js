@@ -490,16 +490,27 @@ export function applyEffects(state, fx) {
   return state
 }
 
-/** Register an observer glyph once. Returns the new mark count, or 0 if already found. */
+/**
+ * Register an observer glyph once. Returns the new mark count, or 0 if already found.
+ * The counter is capped at the five real hidden symbols: every pickup counts
+ * once, never twice, and a damaged save can never push it past 5/5.
+ */
 export function addObserverMark(state, id) {
-  if (!state || !isObj(state.flags) || !id || state.flags[id]) return 0
+  if (!state || !isObj(state.flags) || typeof id !== 'string' || !id || state.flags[id] === true) return 0
   state.flags[id] = true
-  state.flags.observerMarks = toNonNegInt(state.flags.observerMarks, 0) + 1
+  const found = Object.keys(state.flags).filter(k => /^mark\d+$/.test(k) && state.flags[k] === true).length
+  const prev = toNonNegInt(state.flags.observerMarks, 0)
+  state.flags.observerMarks = Math.min(5, Math.max(prev + 1, found))
   applyEffects(state, { trust: { observer: 1 }, stats: { truth: 1, paradox: 1 } })
   return state.flags.observerMarks
 }
 
-/** Secret third path for the TRUE PARALLAX ending. */
+/**
+ * Secret third path (TRUE PARALLAX, no memory wipe). The exact conditions:
+ * Truth >= 7, at least 3 hidden marks, Nova >= 2, ECHO >= 1, lab 07 opened
+ * (labOpened), promise made to Subject 07 (subject07Promise) and the origin
+ * of ECHO is known (knowsEchoOrigin).
+ */
 export function canThirdPath(state) {
   const s = normalizeState(state)
   return (
@@ -507,7 +518,7 @@ export function canThirdPath(state) {
     s.flags.observerMarks >= 3 &&
     s.stats.trust.nova >= 2 &&
     s.stats.trust.echo >= 1 &&
-    s.flags.knowsAldenMotivation &&
+    s.flags.labOpened &&
     s.flags.subject07Promise &&
     s.flags.knowsEchoOrigin
   )
@@ -537,92 +548,155 @@ export function novaBetrayed(state) {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Ending resolver — strict priority order                                   */
+/*  Ending resolver — strict priority order (declarative rule table)          */
 /* -------------------------------------------------------------------------- */
 
+function endingContext(s) {
+  const stats = s.stats
+  const trust = stats.trust
+  const f = s.flags
+  return {
+    stats,
+    trust,
+    flags: f,
+    intent: f.finalIntent,
+    betrayedByNova: !!(f.novaTookMemory && (trust.nova <= 1 || f.blamedNova)),
+    voiceEvidence: !!(f.reportedVoice || f.listenedVoice || trust.echo >= 2 || stats.truth >= 7),
+    wantsBridge: f.finalIntent === 'ch2_bridge'
+  }
+}
+
 /**
- * Decide the ending id for a finished run.
- *
- * Priority (first match wins):
+ * Ordered predicate table. Each rule runs from the most specific ending to
+ * the default branches; the first rule that returns an id wins. Closed
+ * branches return their miss ending directly, exactly like the design spec:
  *   1. twin_light          coop + bond>=4 + spared>=3 + truth>=4 + intent coop_together
- *   2. true_parallax       intent sync + third-path marks       (miss: paradox>=6 ? paradox : collapse)
- *   3. the_observer        intent observer + marks>=5 + contact (miss: false_reality)
+ *   2. true_parallax       intent sync + canThirdPath() (miss: paradox>=6 ? paradox : collapse)
+ *   3. the_observer        intent observer + marks>=5 + observerContact (miss: false_reality)
  *   4. sacrifice           intent stay + nova>=1 + humanity>=4 + stability>=2
  *                          (Nova betrayal -> betrayal; other miss -> collapse)
  *   5. two_worlds_one_hand intent ch2_bridge + (coop | ch2HeardBoth | listenedVoice)
  *   6. echo_beyond         intent ch2_echo (or unfilled ch2_bridge) + evidence (miss: false_reality)
  *   7. betrayal            Nova betrayal (any other intent) or (knowEchoLie + echo trust<=0)
  *   8. paradox             intent loop or paradox>=8
- *   9. a_new_dawn          (intent ch2_anchor + nova>=1 + stability>=3)
- *                          or (echo>=2 + stability>=4 + humanity>=3)
+ *   9. a_new_dawn          (ch2_anchor + nova>=1 + stability>=3) or
+ *                          (echo>=2 + stability>=4 + humanity>=3)
  *  10. false_reality       truth<=4 or acceptedEchoNarrative
  *      collapse           everything else
  */
-export function evaluateEnding(state) {
+export const ENDING_RULES = Object.freeze([
+  {
+    id: 'twin_light',
+    priority: 1,
+    match(s, c) {
+      return (
+        s.progress.coop === true &&
+        c.stats.bond >= 4 &&
+        s.combat.remnantsSpared >= 3 &&
+        c.stats.truth >= 4 &&
+        c.intent === 'coop_together'
+      )
+        ? 'twin_light'
+        : null
+    }
+  },
+  {
+    id: 'true_parallax',
+    priority: 2,
+    match(s, c) {
+      if (c.intent !== 'sync') return null
+      if (canThirdPath(s)) return 'true_parallax'
+      return c.stats.paradox >= 6 ? 'paradox' : 'collapse'
+    }
+  },
+  {
+    id: 'the_observer',
+    priority: 3,
+    match(s, c) {
+      if (c.intent !== 'observer') return null
+      return c.flags.observerMarks >= 5 && c.flags.observerContact ? 'the_observer' : 'false_reality'
+    }
+  },
+  {
+    id: 'sacrifice',
+    priority: 4,
+    match(s, c) {
+      if (c.intent !== 'stay') return null
+      if (c.betrayedByNova) return 'betrayal'
+      return c.trust.nova >= 1 && c.stats.humanity >= 4 && c.stats.stability >= 2 ? 'sacrifice' : 'collapse'
+    }
+  },
+  {
+    id: 'two_worlds_one_hand',
+    priority: 5,
+    match(s, c) {
+      if (!c.wantsBridge) return null
+      return s.progress.coop || c.flags.ch2HeardBoth || c.flags.listenedVoice ? 'two_worlds_one_hand' : null
+    }
+  },
+  {
+    id: 'echo_beyond',
+    priority: 6,
+    match(s, c) {
+      if (c.intent !== 'ch2_echo' && !c.wantsBridge) return null
+      return c.voiceEvidence ? 'echo_beyond' : 'false_reality'
+    }
+  },
+  {
+    id: 'betrayal',
+    priority: 7,
+    match(s, c) {
+      return c.betrayedByNova || (c.flags.knowEchoLie && c.trust.echo <= 0) ? 'betrayal' : null
+    }
+  },
+  {
+    id: 'paradox',
+    priority: 8,
+    match(s, c) {
+      return c.intent === 'loop' || c.stats.paradox >= 8 ? 'paradox' : null
+    }
+  },
+  {
+    id: 'a_new_dawn',
+    priority: 9,
+    match(s, c) {
+      const anchored = c.intent === 'ch2_anchor' && c.trust.nova >= 1 && c.stats.stability >= 3
+      const rebuilt = c.trust.echo >= 2 && c.stats.stability >= 4 && c.stats.humanity >= 3
+      return anchored || rebuilt ? 'a_new_dawn' : null
+    }
+  },
+  {
+    id: 'false_reality',
+    priority: 10,
+    match(s, c) {
+      return c.stats.truth <= 4 || c.flags.acceptedEchoNarrative ? 'false_reality' : null
+    }
+  }
+])
+
+/**
+ * Evaluate the ending and return the winning rule id too. Used by dev/debug
+ * checks (and `evaluateEnding` itself). Total: never throws.
+ */
+export function evaluateEndingRule(state) {
   const s = normalizeState(state)
-  const stats = s.stats
-  const trust = stats.trust
-  const f = s.flags
-  const intent = f.finalIntent
-  const betrayedByNova = f.novaTookMemory && (trust.nova <= 1 || f.blamedNova)
-  const voiceEvidence = !!(f.reportedVoice || f.listenedVoice || trust.echo >= 2 || stats.truth >= 7)
-
-  // 1. TWIN LIGHT
-  if (
-    s.progress.coop === true &&
-    stats.bond >= 4 &&
-    s.combat.remnantsSpared >= 3 &&
-    stats.truth >= 4 &&
-    intent === 'coop_together'
-  ) {
-    return 'twin_light'
+  const c = endingContext(s)
+  for (const rule of ENDING_RULES) {
+    const ending = rule.match(s, c)
+    if (ending) return { ending, winningRuleId: rule.id, priority: rule.priority }
   }
+  // Rule 10 is the last declared rule; anything unmatched is collapse.
+  return { ending: 'collapse', winningRuleId: 'collapse', priority: 10 }
+}
 
-  // 2. TRUE PARALLAX (sync) — this branch is closed: a miss never falls through.
-  if (intent === 'sync') {
-    if (canThirdPath(s)) return 'true_parallax'
-    return stats.paradox >= 6 ? 'paradox' : 'collapse'
-  }
+/** Public debug helper: returns { ending, winningRuleId, priority }. */
+export function evaluateEndingDebug(state) {
+  return evaluateEndingRule(state)
+}
 
-  // 3. THE OBSERVER — closed branch.
-  if (intent === 'observer') {
-    return f.observerMarks >= 5 && f.observerContact ? 'the_observer' : 'false_reality'
-  }
-
-  // 4. THE ONE WHO STAYS (sacrifice) — a miss is betrayal or collapse.
-  if (intent === 'stay') {
-    if (betrayedByNova) return 'betrayal'
-    if (trust.nova >= 1 && stats.humanity >= 4 && stats.stability >= 2) return 'sacrifice'
-    return 'collapse'
-  }
-
-  // 5. TWO WORLDS, ONE HAND
-  const wantsBridge = intent === 'ch2_bridge'
-  if (wantsBridge && (s.progress.coop || f.ch2HeardBoth || f.listenedVoice)) {
-    return 'two_worlds_one_hand'
-  }
-
-  // 6. THE ECHO BEYOND (an unfilled ch2_bridge falls through to here)
-  if (intent === 'ch2_echo' || wantsBridge) {
-    return voiceEvidence ? 'echo_beyond' : 'false_reality'
-  }
-
-  // 7. THE HAND YOU HELD (betrayal) — before a_new_dawn
-  if (betrayedByNova || (f.knowEchoLie && trust.echo <= 0)) {
-    return 'betrayal'
-  }
-
-  // 8. THE LOOP (paradox)
-  if (intent === 'loop' || stats.paradox >= 8) return 'paradox'
-
-  // 9. A NEW DAWN
-  const anchored = intent === 'ch2_anchor' && trust.nova >= 1 && stats.stability >= 3
-  const rebuilt = trust.echo >= 2 && stats.stability >= 4 && stats.humanity >= 3
-  if (anchored || rebuilt) return 'a_new_dawn'
-
-  // 10. A PERFECT MORNING vs COLLAPSE
-  if (stats.truth <= 4 || f.acceptedEchoNarrative) return 'false_reality'
-  return 'collapse'
+/** Decide the ending id for a finished run. First matching rule wins. */
+export function evaluateEnding(state) {
+  return evaluateEndingRule(state).ending
 }
 
 /* -------------------------------------------------------------------------- */
@@ -649,7 +723,17 @@ export function normalizeArchive(raw) {
       if (Number.isFinite(n) && n >= 0) best[k] = n
     }
   }
-  return { version: SAVE_VERSION, endings, best }
+  const out = { version: SAVE_VERSION, endings, best }
+  // v4.9: optional, union-only collections. They are added only when present
+  // so the legacy archive shape stays backward compatible.
+  if (Array.isArray(src.marks)) {
+    const marks = []
+    for (const m of src.marks) {
+      if (typeof m === 'string' && m && !marks.includes(m)) marks.push(m)
+    }
+    if (marks.length) out.marks = marks
+  }
+  return out
 }
 
 /** Unlock one ending in the archive. Returns true only the first time. */
@@ -690,15 +774,26 @@ function safeParse(text) {
 }
 
 /**
- * Migrate a raw parsed save to a v4 state.
- * Accepts version 2 (V3 combat build), version 3 (DEMO build) or version 4.
- * Returns null for unknown or unusable versions.
+ * Validate + migrate a raw parsed save/checkpoint envelope to the current
+ * schema version BEFORE any normalize/sanitize step. Accepts version 2 (V3
+ * combat build), version 3 (DEMO build) or version 4. Returns the same raw
+ * object on success, or null for unknown/unusable versions.
  */
-export function migrateSave(raw) {
+export function migrateRaw(raw) {
   if (!isObj(raw)) return null
   const version = Number(raw.version ?? raw.state?.version)
   if (version !== 2 && version !== 3 && version !== SAVE_VERSION) return null
-  return normalizeState(raw)
+  return raw
+}
+
+/**
+ * Migrate a raw parsed save to a v4 state.
+ * Migration/validation runs first (migrateRaw), then normalizeState.
+ * Returns null for unknown or unusable versions.
+ */
+export function migrateSave(raw) {
+  const migrated = migrateRaw(raw)
+  return migrated ? normalizeState(migrated) : null
 }
 
 /** Wrap a state in the v4 save envelope. */
@@ -756,26 +851,49 @@ export function clearSave(storage) {
   }
 }
 
-/** Snapshot the run at the turning point (before the final choice). */
+/**
+ * Snapshot the run at the turning point (before the final choice).
+ * The snapshot is a deep copy: stats (truth, trust), flags (marks, promise,
+ * lab 07, ECHO origin, spared/eliminated), inventory flags (echoWing, fpRoom)
+ * and runtime (mission progress) all serialise to JSON, so later changes to
+ * the live state can never touch the stored checkpoint.
+ */
+/** Deep copy of a plain JSON state (never shares nested flag objects). */
+export function cloneState(raw) {
+  if (raw === null || typeof raw !== 'object') return raw
+  try {
+    return JSON.parse(JSON.stringify(raw))
+  } catch {
+    return raw
+  }
+}
+
 export function writeCheckpoint(state, storage) {
   const store = getStorage(storage)
   if (!store) return false
   try {
-    store.setItem(CHECKPOINT_KEY, JSON.stringify(serializeState(state)))
+    const snapshot = serializeState(cloneState(state))
+    store.setItem(CHECKPOINT_KEY, JSON.stringify(snapshot))
     return true
   } catch {
     return false
   }
 }
 
-/** Read the turning-point snapshot. Returns a normalized state or null. */
+/**
+ * Read the turning-point snapshot. Order: deep clone -> schema migration /
+ * validation (migrateRaw, accepts v2/v3/v4) -> normalizeState. Sanitising
+ * (sanitizeCheckpoint) runs afterwards in main.js, before the snapshot is
+ * merged into the live state, so it can never erase story flags.
+ */
 export function loadCheckpoint(storage) {
   const store = getStorage(storage)
   if (!store) return null
   try {
     const raw = safeParse(store.getItem(CHECKPOINT_KEY))
-    if (!raw || Number(raw.version ?? raw.state?.version) !== SAVE_VERSION) return null
-    return normalizeState(raw)
+    const migrated = migrateRaw(raw)
+    if (!migrated) return null
+    return normalizeState(cloneState(migrated))
   } catch {
     return null
   }
@@ -835,10 +953,23 @@ export function addHistory(state, entry) {
 
 /** Replace the live state in place with a normalized copy of `incoming`. */
 export function adoptState(target, incoming) {
-  const fresh = normalizeState(incoming)
+  // Deep copy first: a checkpoint / save never shares nested objects with the
+  // live run, so later gameplay cannot mutate the stored snapshot.
+  const fresh = normalizeState(cloneState(incoming))
   for (const key of Object.keys(target)) delete target[key]
   Object.assign(target, fresh)
   return target
+}
+
+/** Union-only archive marks collection (v4.9). Never removes a found mark. */
+export function archiveMarks(archive, state) {
+  if (!archive || !isObj(state?.flags)) return archive
+  const found = Object.keys(state.flags).filter(k => /^mark\d+$/.test(k) && state.flags[k] === true)
+  if (!found.length) return archive
+  const cur = Array.isArray(archive.marks) ? archive.marks.slice() : []
+  for (const id of found) if (!cur.includes(id)) cur.push(id)
+  archive.marks = cur
+  return archive
 }
 
 /** Field map for the v3-style `game` view. Each entry points into gameState. */

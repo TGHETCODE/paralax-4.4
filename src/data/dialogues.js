@@ -677,12 +677,11 @@ export const dialogues = {
           {
             text: '"Tôi vẫn giữ lời. Tôi sẽ đưa bạn ra khỏi đây."',
             next: 'promise',
-            requires: () => !game.flags.subject07Promise,
-            effects: {
+            effects: () => ({
               trust: { subject07: 2 },
-              stats: { humanity: 1 },
+              stats: { humanity: game.flags.subject07Promise ? 0 : 1 },
               flags: { subject07Promise: true }
-            }
+            })
           },
           {
             text: '"Tôi nên làm gì với mấy mảnh ký ức?"',
@@ -1545,11 +1544,16 @@ export const dialogues = {
       a: {
         text: () => {
           const facts = []
-          if (game.flags.knowsAldenMotivation) {
+          if (game.flags.labOpened) {
+            facts.push('Bạn đã mở phòng thí nghiệm 07 và đọc hồ sơ của Alden.')
+          } else if (game.flags.knowsAldenMotivation) {
             facts.push('Bạn biết Alden đã gây ra sự cố để giữ con mình lại.')
           }
           if (game.flags.knowsEchoOrigin) {
             facts.push('Bạn biết ECHO là bản sao tâm trí của Đối tượng 07.')
+          }
+          if (game.flags.subject07Promise) {
+            facts.push('Bạn đã hứa với Đối tượng 07.')
           }
           if (game.flags.novaTookMemory) {
             facts.push('Nova đang giữ mảnh ký ức cuối cùng.')
@@ -1592,6 +1596,10 @@ export const dialogues = {
             text: 'PHÁ VỠ VÒNG LẶP — can thiệp lần cuối vào dòng thực tại.',
             intent: 'loop',
             requires: { stats: { paradox: 6 } }
+          },
+          {
+            text: 'ĐỂ SAU — lùi khỏi lõi, đi nói chuyện thêm rồi hãy quyết định.',
+            cancel: true
           }
         ]
       }

@@ -6,6 +6,7 @@
 
 import { t, settings } from './settings.js'
 import { BONDS } from './data/bonds.js'
+import { levelStatusList } from './levelProgress.js'
 
 function esc(value) {
   return String(value ?? '')
@@ -87,8 +88,14 @@ export function shellHTML() {
   return `
   <div class="game">
     <header>
-      <div class="logo">PARALLAX<span>.</span></div>
-      <div id="world">WORLD A</div>
+      <div class="brand">
+        <div class="logo">PARALLAX<span>.</span></div>
+        <div class="logo-sub">AWAKENING PROTOCOL // V4.9</div>
+      </div>
+      <div class="hdr-right">
+        <span id="hc-badge" class="hc-badge"><i></i><span data-i18n="hc.badge">HARDCORE</span></span>
+        <div id="world">WORLD A</div>
+      </div>
     </header>
 
     <div class="topbar">
@@ -99,7 +106,8 @@ export function shellHTML() {
         <button id="btn-load" type="button" data-i18n="topbar.load">TẢI</button>
         <button id="btn-history" type="button" data-i18n="topbar.history">LỊCH SỬ</button>
         <button id="btn-archive" type="button"><span data-i18n="topbar.archive">HỒ SƠ</span> <span id="archive-count">0/11</span></button>
-        <button id="btn-settings" type="button" data-i18n="topbar.settings">⚙ CÀI ĐẶT</button>
+        <button id="btn-levels" type="button" data-i18n="topbar.levels">MÀN CHƠI</button>
+        <button id="btn-settings" type="button" data-i18n="topbar.settings">◫ CÀI ĐẶT</button>
         <button id="btn-menu" type="button" data-i18n="topbar.menu">MENU</button>
       </div>
     </div>
@@ -116,9 +124,33 @@ export function shellHTML() {
     <main>
       <canvas id="game" width="900" height="560"></canvas>
 
+      <div id="shift-cooldown" class="shift-widget" aria-live="polite">
+        <span id="shift-cooldown-icon" class="shift-ring"></span>
+        <span class="shift-meta">
+          <span id="shift-cooldown-label">DIMENSION SHIFT</span>
+          <b id="shift-cooldown-state">READY</b>
+        </span>
+      </div>
+
+      <div id="boss-warning" class="boss-warning hidden" role="alert">
+        <div class="bw-line"><i></i><span id="boss-warning-title" data-i18n="boss.warningTitle">DIMENSIONAL PRISON ACTIVATED</span><i></i></div>
+        <div class="bw-sub" id="boss-warning-sub" data-i18n="boss.warningSub">DIMENSIONAL SHIFT: SEALED</div>
+      </div>
+
       <div id="boss-bar" class="boss-bar hidden">
-        <div class="boss-name" id="boss-name">BOSS</div>
-        <div class="boss-track"><i id="boss-fill"></i></div>
+        <div class="boss-head">
+          <span class="boss-tag">JAILER</span>
+          <div class="boss-name" id="boss-name">BOSS</div>
+          <div id="boss-phase" class="boss-phase">THE WARDEN</div>
+        </div>
+        <div class="boss-track">
+          <i id="boss-fill"></i>
+          <b class="bm m66"></b><b class="bm m33"></b><b class="bm m30"></b>
+        </div>
+        <div id="boss-armor" class="boss-armor hidden">
+          <div class="boss-armor-head"><span>GIÁP BÓNG TỐI</span><b id="boss-armor-num">0 / 0</b></div>
+          <div class="boss-armor-track"><i id="boss-armor-fill"></i></div>
+        </div>
       </div>
 
       <div id="dialogue" class="dialogue hidden" role="dialog" aria-live="polite">
@@ -153,7 +185,7 @@ export function shellHTML() {
         <div class="cs-track"><i class="cs-bar"></i></div>
       </div>
 
-      <div id="gameover" class="overlay gameover hidden">
+                  <div id="gameover" class="overlay gameover hidden">
         <div class="gameover-card">
           <div class="gameover-tag" data-i18n="gameover.tag">ĐỒNG BỘ THẤT BẠI</div>
           <h2 data-i18n="gameover.title">MẤT TÍN HIỆU</h2>
@@ -166,55 +198,89 @@ export function shellHTML() {
         </div>
       </div>
 
-      <div id="menu" class="overlay menu hidden">
-        <div class="menu-card">
-          <div class="menu-logo">PARALLAX<span>.</span></div>
-          <div class="menu-sub" data-i18n="menu.sub">THE FRACTURED REALITY // v4.4 FLAGSHIP</div>
+      <div id="jailer-text" class="jailer-text hidden" aria-live="polite"></div>
+      <div id="jailer-continue-card" class="overlay jailer-card hidden">
+        <div class="jailer-card-inner">
+          <div class="jailer-card-tag" data-i18n="jailer.continueTag">VICTORY</div>
+          <h2 data-i18n="jailer.continueTitle">QUẢN NGỤC ĐÃ NGÃ</h2>
+          <p id="jailer-continue-text" data-i18n="jailer.continueText">THE PRISON IS NO MORE.
 
+Nhấn để trở về lối thoát.</p>
           <div class="menu-buttons">
-            <button id="menu-continue" class="btn-primary" type="button" data-i18n="menu.continue">TIẾP TỤC</button>
-            <button id="menu-solo" type="button" data-i18n="menu.solo">CHƠI MỚI // 1 NGƯỜI</button>
-            <button id="menu-coop" type="button" data-i18n="menu.coop">CHƠI MỚI // 2 NGƯỜI CÙNG MÁY</button>
-            <button id="menu-settings" type="button" data-i18n="menu.settings">⚙ CÀI ĐẶT // NGÔN NGỮ &amp; ĐỒ HỌA</button>
-            <button id="menu-echo" type="button" data-i18n="menu.echo">KHÁM PHÁ KHU ECHO // GIẢI ĐỐ TÚI ĐỒ</button>
-            <button id="menu-bonds" type="button" data-i18n="menu.bonds">♥ HỒ SƠ NHÂN VẬT // TÌNH CẢM</button>
+            <button id="jailer-continue" class="btn-primary" type="button" data-i18n="jailer.continueBtn">THÀNH VỐN // QUAY VỀ LỐI THOÁT [R]</button>
           </div>
+        </div>
+      </div>
 
-          <div class="menu-names">
-            <label class="mn-field" for="name-p1">
-              <span data-i18n="menu.p1Label">P1 // Kiếm sĩ</span>
-              <input id="name-p1" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="KAI" data-i18n-ph="menu.p1Label" data-i18n-aria="menu.nameAria1" aria-label="Tên người chơi 1" />
-            </label>
-            <label class="mn-field mn-p2" for="name-p2">
-              <span data-i18n="menu.p2Label">P2 // Xạ thủ</span>
-              <input id="name-p2" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="MIRA" data-i18n-ph="menu.p2Label" data-i18n-aria="menu.nameAria2" aria-label="Tên người chơi 2" />
-            </label>
-          </div>
-          <div class="menu-names-hint" data-i18n="menu.namesHint">
-            Tên nhân vật do bạn tự nhập (tối đa 12 ký tự). KAI / MIRA chỉ là tên ví dụ.
-          </div>
 
-          <div class="menu-controls">
-            <div class="mc-col mc-p1">
-              <div class="mc-title" id="mc-title-p1">P1 // KAI <small>Kiếm sĩ</small></div>
-              <div><b>W A S D</b> <span data-i18n="menu.ctl1a">di chuyển</span></div>
-              <div><b>SPACE</b> <span data-i18n="menu.ctl1b">chém (3 nhát liên tiếp, bật lại đạn)</span></div>
-              <div><b>SHIFT</b> <span data-i18n="menu.ctl1c">lướt (miễn đòn trong chốc lát)</span></div>
-              <div><b>F</b> <span data-i18n="menu.ctl1d">tương tác / cứu đồng đội</span></div>
-              <div><b>E</b> <span data-i18n="menu.ctl1e">chuyển thế giới (1P) · đổi thế giới trong phòng Rift</span></div>
+      <div id="menu" class="overlay menu hidden">
+        <div id="menu-bg" class="menu-bg" aria-hidden="true">
+          <div class="mb-stars"></div>
+          <div class="mb-rift"></div>
+          <div class="mb-grid"></div>
+          <div class="mb-veil"></div>
+        </div>
+        <div class="menu-shell">
+          <div class="menu-card">
+            <div class="menu-brand">
+              <div class="menu-kicker" data-i18n="menu.kicker">DIMENSIONAL CONTAINMENT SYSTEM</div>
+              <div class="menu-logo"><span class="ml-main">PARALLAX</span><i>.</i></div>
+              <div class="menu-sub" data-i18n="menu.sub">THE FRACTURED REALITY // AWAKENING PROTOCOL</div>
+              <div class="menu-rule"><i></i></div>
+
+              <div class="menu-names">
+                <label class="mn-field" for="name-p1">
+                  <span data-i18n="menu.p1Label">P1 // Kiếm sĩ</span>
+                  <input id="name-p1" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="KAI" data-i18n-ph="menu.p1Label" data-i18n-aria="menu.nameAria1" aria-label="Tên người chơi 1" />
+                </label>
+                <label class="mn-field mn-p2" for="name-p2">
+                  <span data-i18n="menu.p2Label">P2 // Xạ thủ</span>
+                  <input id="name-p2" type="text" maxlength="12" autocomplete="off" spellcheck="false" placeholder="MIRA" data-i18n-ph="menu.p2Label" data-i18n-aria="menu.nameAria2" aria-label="Tên người chơi 2" />
+                </label>
+              </div>
+              <div class="menu-names-hint" data-i18n="menu.namesHint">
+                Tên nhân vật do bạn tự nhập (tối đa 12 ký tự). KAI / MIRA chỉ là tên ví dụ.
+              </div>
+
+              <div class="menu-note" data-i18n="menu.note" data-i18n-html></div>
+              <div class="menu-pads" id="menu-pads"></div>
             </div>
-            <div class="mc-col mc-p2">
-              <div class="mc-title" id="mc-title-p2">P2 // MIRA <small>Xạ thủ</small></div>
-              <div><b>← ↑ ↓ →</b> <span data-i18n="menu.ctl2a">di chuyển</span></div>
-              <div><b>.</b> <span data-i18n="menu.ctl2b">bắn (tự ngắm nhẹ)</span></div>
-              <div><b>/</b> <span data-i18n="menu.ctl2c">lướt</span></div>
-              <div><b>,</b> <span data-i18n="menu.ctl2d">tương tác / cứu đồng đội</span></div>
-              <div><b>;</b> <span data-i18n="menu.ctl2e">đổi thế giới (khi không ở phòng Rift)</span></div>
+
+            <div class="menu-side">
+              <nav class="menu-buttons" aria-label="Main menu">
+                <button id="menu-continue" class="btn-primary" type="button"><span class="mb-idx">01</span><span class="mb-label" data-i18n="menu.continue">TIẾP TỤC</span><small>CONTINUE</small></button>
+                <button id="menu-solo" type="button"><span class="mb-idx">02</span><span class="mb-label" data-i18n="menu.solo">CHƠI MỚI // 1 NGƯỜI</span><small>NEW GAME</small></button>
+                <button id="menu-coop" type="button"><span class="mb-idx">03</span><span class="mb-label" data-i18n="menu.coop">CHƠI MỚI // 2 NGƯỜI CÙNG MÁY</span><small>CO-OP</small></button>
+                <button id="menu-hardcore" class="btn-hardcore" type="button"><span class="mb-idx">04</span><span class="mb-label" data-i18n="menu.hardcore">HARDCORE // NIGHTMARE</span><small>EXTREME</small></button>
+                <button id="menu-bonds" type="button"><span class="mb-idx">05</span><span class="mb-label" data-i18n="menu.character">HỒ SƠ NHÂN VẬT</span><small>CHARACTER</small></button>
+                <button id="menu-echo" type="button"><span class="mb-idx">06</span><span class="mb-label" data-i18n="menu.echo">KHÁM PHÁ KHU ECHO // GIẢI ĐỐ TÚI ĐỒ</span><small>ECHO WING</small></button>
+                <button id="menu-levels" type="button"><span class="mb-idx">07</span><span class="mb-label" data-i18n="menu.levels">MÀN CHƠI // TIẾN TRÌNH</span><small>LEVELS</small></button>
+                <button id="menu-settings" type="button"><span class="mb-idx">08</span><span class="mb-label" data-i18n="menu.settings">◫ CÀI ĐẶT // NGÔN NGỮ &amp; ĐỒ HỌA</span><small>SETTINGS</small></button>
+                <button id="menu-exit" class="btn-exit" type="button"><span class="mb-idx">09</span><span class="mb-label" data-i18n="menu.exit">THOÁT</span><small>EXIT</small></button>
+              </nav>
+              <div class="menu-hc-note" data-i18n="menu.hcNote">Cực khó: AI nhanh hơn, ít hồi phục hơn, Quản Ngục có thêm giai đoạn.</div>
+
+              <div class="menu-controls">
+                <div class="mc-col mc-p1">
+                  <div class="mc-title" id="mc-title-p1">P1 // KAI <small>Kiếm sĩ</small></div>
+                  <div><b>W A S D</b> <span data-i18n="menu.ctl1a">di chuyển</span></div>
+                  <div><b>SPACE</b> <span data-i18n="menu.ctl1b">chém (3 nhát liên tiếp, bật lại đạn)</span></div>
+                  <div><b>SHIFT</b> <span data-i18n="menu.ctl1c">lướt (miễn đòn trong chốc lát)</span></div>
+                  <div><b>F</b> <span data-i18n="menu.ctl1d">tương tác / cứu đồng đội</span></div>
+                  <div><b>E</b> <span data-i18n="menu.ctl1e">chuyển thế giới (1P) · đổi thế giới trong phòng Rift</span></div>
+                  <div><b>Q</b> <span data-i18n="menu.ctl1f">xưng thực (khi đủ tích lũy)</span></div>
+                </div>
+                <div class="mc-col mc-p2">
+                  <div class="mc-title" id="mc-title-p2">P2 // MIRA <small>Xạ thủ</small></div>
+                  <div><b>← ↑ ↓ →</b> <span data-i18n="menu.ctl2a">di chuyển</span></div>
+                  <div><b>.</b> <span data-i18n="menu.ctl2b">bắn (tự ngắm nhẹ)</span></div>
+                  <div><b>/</b> <span data-i18n="menu.ctl2c">lướt</span></div>
+                  <div><b>,</b> <span data-i18n="menu.ctl2d">tương tác / cứu đồng đội</span></div>
+                  <div><b>;</b> <span data-i18n="menu.ctl2e">đổi thế giới (khi không ở phòng Rift)</span></div>
+                </div>
+              </div>
             </div>
           </div>
-
-          <div class="menu-note" data-i18n="menu.note" data-i18n-html></div>
-          <div class="menu-pads" id="menu-pads"></div>
         </div>
       </div>
 
@@ -230,8 +296,8 @@ export function shellHTML() {
         <div class="echo-brand">KHU ECHO <span>// ECHO WING</span></div>
         <div class="echo-room" id="echo-room-name"></div>
         <div class="echo-actions">
-          <button id="echo-bonds" type="button" data-i18n="echo.bonds">♥ HỒ SƠ NHÂN VẬT</button>
-          <button id="echo-close" type="button" data-i18n="echo.close">RỜI KHU ECHO ✕</button>
+          <button id="echo-bonds" type="button" data-i18n="echo.bonds">◈ HỒ SƠ NHÂN VẬT</button>
+          <button id="echo-close" type="button" data-i18n="echo.close">◫ RỜI KHU ECHO</button>
         </div>
       </div>
       <div class="echo-body">
@@ -276,7 +342,7 @@ export function shellHTML() {
         <div class="echo-room" id="fp-room-name"></div>
         <div class="echo-actions">
           <button id="fp-back" type="button">← LÙI</button>
-          <button id="fp-close" type="button">RỜI PHÒNG ✕</button>
+          <button id="fp-close" type="button">◫ RỜI PHÒNG</button>
         </div>
       </div>
       <div class="echo-body">
@@ -317,7 +383,7 @@ export function shellHTML() {
     <div class="modal-panel">
       <div class="modal-head">
         <div id="modal-title" class="modal-title"></div>
-        <button id="modal-close" type="button" data-i18n="modal.close">ĐÓNG ✕</button>
+        <button id="modal-close" type="button" data-i18n="modal.close">◫ ĐÓNG</button>
       </div>
       <div id="modal-body" class="modal-body"></div>
     </div>
@@ -435,6 +501,109 @@ export function bondProfileHTML(state) {
     <div class="bonds">
       <p class="bonds-intro">${esc(t('bonds.intro'))}</p>
       <div class="bonds-grid">${cards}</div>
+    </div>`
+}
+
+function formatLevelTime(ms) {
+  const n = Number(ms)
+  if (!Number.isFinite(n) || n < 0) return ''
+  const totalSec = n / 1000
+  const m = Math.floor(totalSec / 60)
+  const s = Math.floor(totalSec % 60)
+  const d = Math.floor((n % 1000) / 100)
+  return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + d
+}
+
+/**
+ * Level manager modal: progress of every sector, per-level state and the
+ * admin code box at the bottom. Admin unlocks are session-only: they are
+ * never written into the save or the cleared list.
+ */
+export function levelsHTML(levels, clearedList = [], currentIndex = 0, adminUnlocked = false, opts = {}) {
+  const list = Array.isArray(levels) ? levels : []
+  const en = settings.lang === 'en'
+  const best = opts.best && typeof opts.best === 'object' ? opts.best : {}
+  const statuses = levelStatusList(list, clearedList, currentIndex, adminUnlocked)
+  const total = list.length
+  const clearedCount = statuses.filter(s => s.cleared).length
+  const pct = total ? Math.round((clearedCount / total) * 100) : 0
+
+  const cards = list
+    .map((lv, i) => {
+      const st = statuses[i]
+      const sector = lv?.sector || lv?.sectorId || 'SECTOR ' + String(i + 1).padStart(2, '0')
+      const title = lv?.title || lv?.vi || lv?.sectorId || ''
+      const kind = lv?.kind === 'rift' ? (en ? 'PHASE RIFT' : 'PHASE RIFT') : en ? 'COMBAT' : 'CHIẾN ĐẤU'
+      const bestMs = best[lv?.sectorId]
+      const bestText = bestMs !== undefined ? formatLevelTime(bestMs) : ''
+      const stateMain = st.cleared
+        ? '✓ ' + (en ? 'COMPLETED' : 'HOÀN THÀNH')
+        : st.unlocked
+          ? st.current
+            ? '▶ ' + (en ? 'NOW PLAYING' : 'ĐANG CHƠI')
+            : '○ ' + (en ? 'NOT CLEARED' : 'CHƯA HOÀN THÀNH')
+          : '◫ ' + (en ? 'LOCKED' : 'KHÓA')
+      const stateSub = st.cleared
+        ? bestText
+          ? (en ? 'BEST ' : 'TỐT NHẤT ') + bestText
+          : en ? 'CLEARED' : 'ĐÃ VƯỢT QUA'
+        : st.unlocked
+          ? st.current
+            ? en ? 'CURRENT SECTOR' : 'MÀN HIỆN TẠI'
+            : en ? 'OPEN' : 'CÓ THỂ VÀO'
+          : en ? 'FINISH EARLIER SECTORS' : 'HOÀN THÀNH MÀN TRƯỚC'
+      const cls = [
+        'level-card',
+        st.cleared ? 'cleared' : '',
+        st.unlocked ? 'open' : 'locked',
+        st.current ? 'current' : '',
+        adminUnlocked ? 'admin-open' : ''
+      ]
+        .filter(Boolean)
+        .join(' ')
+      return `
+        <button type="button" class="${cls}" data-level-index="${i}" ${st.unlocked ? '' : 'disabled'}>
+          <span class="level-no">${String(i + 1).padStart(2, '0')}</span>
+          <span class="level-main">
+            <span class="level-sector">${esc(sector)}</span>
+            <span class="level-title">${esc(title)}</span>
+            <span class="level-meta">${en ? 'CHAPTER' : 'CHƯƠNG'} ${(Number(lv?.chapter) || 0) + 1} · ${esc(kind)}</span>
+          </span>
+          <span class="level-state">
+            <b>${esc(stateMain)}</b>
+            <small>${esc(stateSub)}</small>
+          </span>
+        </button>`
+    })
+    .join('')
+
+  const msg = opts.message
+    ? `<div id="levels-msg" class="levels-msg ${opts.kind === 'ok' ? 'ok' : opts.kind === 'bad' ? 'bad' : ''}" role="status">${esc(opts.message)}</div>`
+    : `<div id="levels-msg" class="levels-msg" role="status"></div>`
+
+  return `
+    <div class="levels ${adminUnlocked ? 'is-admin' : ''} ${opts.animate ? 'unlock-burst' : ''}">
+      <div class="levels-summary">
+        <div class="levels-summary-top">
+          <span>${en ? 'PROGRESS' : 'TIẾN TRÌNH'} <b>${clearedCount}/${total}</b></span>
+          ${adminUnlocked ? `<span class="levels-badge">${en ? 'ADMIN // ALL LEVELS OPEN (THIS SESSION)' : 'ADMIN // ĐÃ MỞ KHÓA TOÀN BỘ (PHIÊN NÀY)'}</span>` : ''}
+        </div>
+        <div class="levels-progress"><i style="width:${pct}%"></i></div>
+        <small class="levels-summary-note">${en ? 'Cleared levels are saved to this browser. Pick an open level to jump to it.' : 'Màn đã hoàn thành được lưu trên trình duyệt này. Chọn một màn đang mở để chuyển tới.'}</small>
+      </div>
+      <div class="levels-list">${cards}</div>
+      <div class="levels-admin ${adminUnlocked ? 'on' : ''}">
+        <div class="levels-admin-head">
+          <span>${en ? 'ADMIN AREA // SECRET CODE' : 'KHU VỰC ADMIN // MÃ BÍ MẬT'}</span>
+          <small>${adminUnlocked ? (en ? 'All levels are open for this session only.' : 'Mọi màn đang mở cho riêng phiên chơi này.') : en ? 'Administrators only.' : 'Chỉ dành cho quản trị viên.'}</small>
+        </div>
+        <div class="levels-admin-row">
+          <input id="levels-code" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="${en ? 'ENTER ADMIN CODE' : 'NHẬP MÃ ADMIN'}" aria-label="${en ? 'Secret code' : 'Mã bí mật'}" />
+          <button id="levels-code-btn" type="button">${en ? 'CONFIRM' : 'XÁC NHẬN'}</button>
+        </div>
+        ${msg}
+        <div class="levels-admin-note">${en ? 'Code unlocks are not saved. Enter the code again after fully closing the game.' : 'Mở khóa bằng mã không được lưu. Phải nhập lại mã sau khi thoát game hoàn toàn.'}</div>
+      </div>
     </div>`
 }
 

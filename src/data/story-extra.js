@@ -323,7 +323,7 @@ const extra = {
       c: {
         speaker: 'system',
         text:
-          'SENTINEL-9 // PHÂN TÍCH ĐÒN ĐÁNH\n\n- Vạch đỏ: nó chuẩn bị lao thẳng. Lướt (SHIFT) sang bên.\n- Nó đâm vào tường thì sẽ hở sườn. Đánh lúc đó gây thêm sát thương.\n- Còn dưới nửa máu, nó gọi Tàn ảnh ra và bắn đạn vòng.',
+          'SENTINEL-9 // PHÂN TÍCH ĐÒN ĐÁNH\n\n- Vạch xanh: nó sắp QUANTUM DASH lao thẳng. Lướt (SHIFT) sang bên.\n- Vệt cam dài: PLASMA BREAKER. Đừng đứng trong đường cắt.\n- Nó bắn liên hoàn: SENTINEL BARRAGE. Né theo hình vòng cung.\n- Vòng đỏ lớn quanh người: CORE OVERLOAD. Chạy ra khỏi vòng trước khi lõi xả năng lượng.\n- Đâm vào tường hoặc xả lõi xong, nó hở sườn. Đánh lúc đó gây thêm sát thương.\n- Dưới 30% máu, nó phát điên, biến hình và dồn dập hơn hẳn.',
         end: true
       }
     }
@@ -380,7 +380,7 @@ const extra = {
       d: {
         speaker: 'echo',
         text:
-          'Quản ngục nói bậy để bạn chùn chân thôi. Hạ nó rồi ra lõi. Phần còn lại để tôi.\n\n[ GỢI Ý ] Nó nhảy qua lại giữa hai thế giới. Nhấn E mà đuổi theo, và né mấy vòng đỏ dưới chân nó.',
+          'Quản ngục nói bậy để bạn chùn chân thôi. Hạ nó rồi ra lõi. Phần còn lại để tôi.\n\n[ GỢI Ý ] Nó nhảy qua lại giữa hai thế giới. Nhấn E mà đuổi theo.\n- Vùng đen xoáy: HỐ ĐEN hút bạn vào giữa. Ra khỏi vòng trước khi nó sụp.\n- Bóng bàn tay trồi lên: BÀN TAY BÓNG TỐI. Rời khỏi vòng tròn dưới chân bạn.\n- Nó biến mất rồi hiện sau lưng: SHADOW STRIKE. Lướt ngang hoặc chạy ra khỏi vòng tím.\n- Nó càng yếu càng gọi thêm quái nhỏ và giáng bóng tối xuống chỗ bạn đứng. Dưới 30% máu, nó phát điên và biến hình.',
         end: true
       }
     }

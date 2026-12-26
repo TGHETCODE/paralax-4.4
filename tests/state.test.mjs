@@ -71,7 +71,7 @@ const SYNC_READY = {
   intent: 'sync',
   stats: { truth: 7 },
   trust: { nova: 2, echo: 1 },
-  flags: { observerMarks: 3, knowsAldenMotivation: true, subject07Promise: true, knowsEchoOrigin: true }
+  flags: { observerMarks: 3, labOpened: true, knowsAldenMotivation: true, subject07Promise: true, knowsEchoOrigin: true }
 }
 
 function readyForSync(extra = {}) {
@@ -369,7 +369,7 @@ test('2. true_parallax misses each requirement boundary and returns collapse or 
     { flags: { observerMarks: 2 } },
     { trust: { nova: 1 } },
     { trust: { echo: 0 } },
-    { flags: { knowsAldenMotivation: false } },
+    { flags: { labOpened: false } },
     { flags: { subject07Promise: false } },
     { flags: { knowsEchoOrigin: false } }
   ]
