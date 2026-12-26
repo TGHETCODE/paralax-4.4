@@ -1,5 +1,6 @@
 import './style.css'
 import './redesign.css'
+import './overhaul.css'
 
 import {
   game,
@@ -17,6 +18,7 @@ import {
   loadArchive,
   saveArchive,
   unlockEnding,
+  archiveMarks,
   writeCheckpoint,
   loadCheckpoint,
   clearCheckpoint
@@ -24,6 +26,8 @@ import {
 import { levels, levelIndexFor } from './levels.js'
 import {
   echoWingComplete,
+  prismWingComplete,
+  deriveUnlockFlags,
   sanitizeStateForLevel,
   expectedGateOpen,
   syncGateOpen,
@@ -77,6 +81,7 @@ import {
   findDownedPlayer,
   releaseEnemy,
   healPlayers,
+  HEAL_AMOUNT,
   addOrb,
   damageEnemy,
   PLAYER_MAX_HP
@@ -212,6 +217,8 @@ function markSectorCleared(sectorId) {
 }
 
 function writeGameSave(state) {
+  // Single source of truth: sync Echo/Prism unlock flags before every write.
+  deriveUnlockFlags(state)
   if (!adminJumpBase) return writeSave(state)
   const live = state.progress
   state.progress = { ...adminJumpBase }
@@ -295,6 +302,10 @@ let lastTime = performance.now()
 let shiftBlockedByPrison = false
 let shiftBlockedByCooldown = false
 let lastShiftFeedbackFrame = 0
+// Anti-skip: frames during which the Echo Wing / Prism Wing gates ignore
+// interaction spam right after an overlay opens or closes.
+let wingGateCooldown = 0
+let hudLastActiveFrame = 0
 let ds = null
 let cs = null
 let echoWing = null
@@ -931,6 +942,8 @@ function loadLevel(index, opts = {}) {
 
     releaseAll()
     clearEdges()
+    wingGateCooldown = 30
+    hudLastActiveFrame = frame
     resetFx()
     prisonSealOff()
     hideJailerVictory()
@@ -1020,7 +1033,9 @@ function loadLevel(index, opts = {}) {
       const prev = game.pickupsGot
       game.pickupsGot = level.pickups.map((_, i) => !!prev[i])
     }
-    game.hp = game.hp.map(h => (h <= 0 ? 40 : h))
+    // v4.9 heal standardization: a fallen hero restored from a save comes
+    // back with the full standardized 100 HP.
+    game.hp = game.hp.map(h => (h <= 0 ? PLAYER_MAX_HP : h))
   }
 
   // Re-derive gates and validate the restored runtime from central rules so
@@ -1311,6 +1326,14 @@ function hideGameOver() {
 /* ------------------------------------------------------------------ */
 
 // Nearest interactable object for one player, within 48px, in the current world.
+// Shared wing entry/exit hygiene: drop held keys and arm the anti-skip
+// cooldown so interaction spam can never reopen a wing instantly.
+function leaveWing(frames = 30) {
+  wingGateCooldown = frames
+  releaseAll()
+  clearEdges()
+}
+
 function findInteractable(p) {
   let found = null
   let bestDist = 48
@@ -1448,11 +1471,18 @@ function interact(target) {
 
     case 'heal': {
       if (!useHeal(obj)) break
-      healPlayers(100)
+      // v4.9 heal standardization: restore exactly +100 HP (clamped to maxHp),
+      // bypassing the hardcore heal reduction so every hero reaches 100 HP.
+      healPlayers(HEAL_AMOUNT, { raw: true })
+      syncPositions()
+      for (const p of cb.players) {
+        if (!p.lost) floater(p.x, p.y - 44, '+' + HEAL_AMOUNT + ' HP', '#54e38e', true)
+      }
       sfx.heal()
       ring(obj.x, obj.y, '#54e38e', 10, 110, 30, 3)
       rise(obj.x, obj.y, '#54e38e', 20, 60)
-      showToast('TRẠM SỬA CHỮA // HỒI ĐẦY')
+      showToast('TRẠM SỬA CHỮA // +' + HEAL_AMOUNT + ' HP // HP: ' + game.hp[0])
+      updatePlayersHud()
       autoSave()
       break
     }
@@ -1502,13 +1532,17 @@ function interact(target) {
     }
 
     case 'echoGate': {
+      if (wingGateCooldown > 0) break
       game.flags.echoWingEntered = true
       sfx.open()
+      leaveWing(45)
       echoWing.open()
       break
     }
 
     case 'fpGate': {
+      if (wingGateCooldown > 0) break
+      // Entry needs the verified Echo Wing completion (never a flat spoof).
       if (!echoWingComplete(gameState)) {
         sfx.blocked()
         say({
@@ -1520,6 +1554,8 @@ function interact(target) {
         break
       }
       sfx.open()
+      game.flags.prismWingEntered = true
+      leaveWing(45)
       firstPerson.open()
       break
     }
@@ -1671,6 +1707,9 @@ function interact(target) {
 // Both players share one world. A shift needs every living player's spot to
 // be free in the other world; otherwise reality is blocked.
 function shiftWorld(forced = false) {
+  // Anti-skip: a wing overlay freezes reality; a world shift can never run
+  // while the Echo Wing / Prism Wing is open.
+  if (echoWing?.isOpen?.() || firstPerson?.isOpen?.()) return false
   const target = 1 - game.world
   const blocker = cb.players.find(p => !p.lost && blockedAt(p.x, p.y, 11, 11, target))
 
@@ -1762,6 +1801,7 @@ function finishGame(ctx) {
   game.won = true
 
   const isNew = unlockEnding(meta, id)
+  archiveMarks(meta, gameState)
   saveArchive(meta)
   updateArchiveUI()
   updateHUD()
@@ -1888,6 +1928,8 @@ function returnToCheckpoint() {
   adoptState(gameState, cp)
   gameState.ending = null
   gameState.flags.finalIntent = null
+  // v4.9: the turning-point restore always gives both heroes 100 HP.
+  gameState.runtime.hp = [PLAYER_MAX_HP, PLAYER_MAX_HP]
   levelTimes.length = 0
 
   const lv = levels[levelIndexFor(gameState.progress.sectorId, gameState.progress.chapter)]
@@ -2316,6 +2358,17 @@ function update(dt) {
   if (shiftEffect > 0) shiftEffect--
   if (coreHintTimer > 0) coreHintTimer--
   if (sceneFade > 0) sceneFade--
+  if (wingGateCooldown > 0) wingGateCooldown--
+  if (frame % 12 === 0) {
+    // Minimal HUD: fade the chrome while the player does nothing.
+    const idle =
+      frame - hudLastActiveFrame > 300 &&
+      !menuOpen &&
+      !ds.isOpen() &&
+      endingEl.classList.contains('hidden') &&
+      gameoverEl.classList.contains('hidden')
+    document.body.classList.toggle('hud-dim', idle)
+  }
   updateShiftHud()
 
   if (cb.over) {
@@ -2329,6 +2382,13 @@ function update(dt) {
   if (game.won || ds.isOpen()) return
 
   const intents = readIntents(level?.kind === 'rift' ? (game.coop ? 2 : 1) : cb.players.length)
+  if (
+    intents.some(
+      it => it.mx || it.my || it.attack || it.dash || it.interact || it.interactHeld || it.shift || it.awaken
+    )
+  ) {
+    hudLastActiveFrame = frame
+  }
 
   if (intents.some(it => it.mx || it.my || it.attack)) game.started = true
   if (game.started) game.elapsed += dt
@@ -2894,7 +2954,7 @@ function promptText(target) {
     text = game.flags.echoWingDone ? '[K] KHU ECHO' : '[K] BƯỚC VÀO KHU ECHO'
     y = obj.y - 56
   } else if (type === 'fpGate') {
-    text = game.flags.fpEchoSolved ? '[K] PHÒNG QUAN SÁT' : '[K] NHÌN QUA LĂNG KÍNH'
+    text = prismWingComplete(gameState) ? '[K] PHÒNG QUAN SÁT' : '[K] NHÌN QUA LĂNG KÍNH'
     y = obj.y - 56
   }
 
@@ -3576,7 +3636,8 @@ echoWing = createEchoWing({
     updateArchiveUI()
     hudSig = ''
     if (cb.players.length) updatePlayersHud()
-  }
+  },
+  onClose: () => leaveWing()
 })
 echoWing.bindState(gameState)
 firstPerson = createFirstPerson({
@@ -3591,12 +3652,15 @@ firstPerson = createFirstPerson({
   onSolve: () => {
     // The archive only counts real endings; solving the mirror just opens the
     // door to the TRUE PARALLAX path and saves the progress.
+    archiveMarks(meta, gameState)
     saveArchive(meta)
     updateArchiveUI()
     writeGameSave(gameState)
     showToast('GÓC NHÌN ĐÃ MỞ KHÓA // CON ĐƯỜNG TRUE PARALLAX', 3200)
   },
   onExit: () => {
+    // Restore the main map cleanly: save once and refresh the HUD.
+    leaveWing()
     autoSave()
     updateHUD()
   }
@@ -3689,8 +3753,20 @@ if (!loadedFromSave) loadLevel(0, { announce: false })
 applyLanguage()
 showMenu()
 
-/* QA / debug hook (used by automated checks; harmless in normal play). */
-window.__PARALLAX__ = {
+/* QA / debug hook: only exposed in dev builds or with ?debug=1 / localStorage
+   parallax-debug=1. Production (file:// or GitHub Pages) stays clean. */
+function debugEnabled() {
+  try {
+    if (import.meta.env?.DEV) return true
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('debug')) return true
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('parallax-debug') === '1') return true
+  } catch {
+    /* ignore */
+  }
+  return false
+}
+
+if (debugEnabled()) window.__PARALLAX__ = {
   state: gameState,
   game,
   cb,

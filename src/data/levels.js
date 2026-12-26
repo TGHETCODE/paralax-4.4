@@ -7,6 +7,11 @@
 
 import { game } from '../state.js'
 import { echoWingComplete } from '../progression.js'
+import { KEYMAP } from '../input.js'
+
+const keyLabel = (k) => String(k === ' ' ? 'SPACE' : k).toUpperCase()
+const SHIFT_KEYS = [keyLabel(KEYMAP[0].shift), keyLabel(KEYMAP[1].shift)].join(' / ')
+const INTERACT_KEYS = [keyLabel(KEYMAP[0].interact), keyLabel(KEYMAP[1].interact)].join(' / ')
 
 const styleA = {
   name: 'WORLD A',
@@ -72,8 +77,9 @@ export const levels = [
         id: 'c1_hint',
         x: 100, y: 120, world: 0,
         title: 'HƯỚNG DẪN DỊCH CHUYỂN',
-        text:
-          'THIẾT BỊ PARALLAX // HƯỚNG DẪN NHANH\n\n[E] Đổi qua lại giữa World A và World B. Hai thế giới cùng bố cục, nhưng tường, đồ vật và người thì khác nhau.\n\nNếu lối đi bị chắn ở thế giới này, thử đổi sang thế giới kia.\n\n[F] Nói chuyện với thiết bị đầu cuối, công tắc và người lạ. Bạn không đổi chỗ được nếu chỗ đó có vật cản.'
+        // Key labels follow the live KEYMAP binding (never hard-coded [E]/[F]).
+        text: () =>
+          'THIẾT BỊ PARALLAX // HƯỚNG DẪN NHANH\n\n[' + SHIFT_KEYS + '] Đổi qua lại giữa World A và World B. Hai thế giới cùng bố cục, nhưng tường, đồ vật và người thì khác nhau.\n\nNếu lối đi bị chắn ở thế giới này, thử đổi sang thế giới kia.\n\n[' + INTERACT_KEYS + '] Nói chuyện với thiết bị đầu cuối, công tắc và người lạ. Bạn không đổi chỗ được nếu chỗ đó có vật cản.'
       },
       {
         id: 'c1_log01',

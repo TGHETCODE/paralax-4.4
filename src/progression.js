@@ -4,7 +4,7 @@
    state sanitising on save/load, checkpoint filtering and per-sector reset.
    ========================================================================== */
 
-import { normalizeState, ENDING_IDS } from './state.js'
+import { normalizeState, cloneState, ENDING_IDS } from './state.js'
 import { riftFlags } from './data/rift-rooms.js'
 
 export const FINAL_SECTOR = 'sector-09'
@@ -45,26 +45,102 @@ function pickupsAll(s, lv) {
   return Array.isArray(arr) && arr.length >= need && arr.slice(0, need).every(Boolean)
 }
 
-/** True only when the Khu Echo was completed inside the minigame AND the code was granted. */
+/**
+ * True only when the Khu Echo was completed inside the minigame AND the code
+ * was granted. When the nested echoWing object is absent/undefined (legacy or
+ * checkpoint saves), the flat flags remain the source of truth instead of
+ * being overwritten with false.
+ */
 export function echoWingComplete(state) {
   const f = state?.flags
-  return !!(
-    f &&
-    f.echoWingDone === true &&
-    f.aldenCode === true &&
-    f.echoWing &&
-    f.echoWing.flags &&
-    f.echoWing.flags.echoWingDone === true
-  )
+  if (!f) return false
+  const nestedDefined = typeof f.echoWing?.flags?.echoWingDone === 'boolean'
+  if (nestedDefined) {
+    return f.echoWing.flags.echoWingDone === true && f.echoWingDone === true && f.aldenCode === true
+  }
+  return f.echoWingDone === true && f.aldenCode === true
 }
 
-/** Make the top-level Khu Echo flags match the real minigame flag. */
-export function normalizeEchoFlags(state) {
-  if (!state?.flags) return state
-  const inner = !!state.flags.echoWing?.flags?.echoWingDone
-  state.flags.echoWingDone = inner
-  state.flags.aldenCode = inner
+/** True when the Prism Wing (Observation Room) mirror puzzle is complete. */
+export function prismWingComplete(state) {
+  const f = state?.flags
+  if (!f) return false
+  const nested = f.prismWing?.flags
+  const nestedVal =
+    nested && typeof nested.prismWingDone === 'boolean'
+      ? nested.prismWingDone
+      : nested && typeof nested.prismSolved === 'boolean'
+        ? nested.prismSolved
+        : undefined
+  if (nestedVal === false) return false
+  return f.fpEchoSolved === true || f.prismWingDone === true || f.prismSolved === true
+}
+
+/**
+ * Single source of truth for unlock flags (v4.9). Syncs the flat flags and the
+ * nested wing objects in both directions at write and hydrate/load time:
+ *   - Echo Wing: echoWingDone + aldenCode  <-> echoWing.flags.echoWingDone
+ *   - Prism Wing: fpEchoSolved + prismWingDone + prismSolved
+ *                 <-> prismWing.flags.prismWingDone / prismSolved
+ * A nested value that is absent or undefined never overwrites a flat flag.
+ */
+export function deriveUnlockFlags(state) {
+  const f = state?.flags
+  if (!f || typeof f !== 'object') return state
+
+  // Echo Wing
+  const ew = f.echoWing
+  const nestedEcho =
+    ew && typeof ew === 'object' && ew.flags && typeof ew.flags === 'object' && typeof ew.flags.echoWingDone === 'boolean'
+      ? ew.flags.echoWingDone
+      : undefined
+  if (nestedEcho !== undefined) {
+    f.echoWingDone = nestedEcho
+    f.aldenCode = nestedEcho
+  } else if (f.echoWingDone === true && f.aldenCode === true) {
+    if (!f.echoWing || typeof f.echoWing !== 'object' || Array.isArray(f.echoWing)) f.echoWing = {}
+    if (!f.echoWing.flags || typeof f.echoWing.flags !== 'object' || Array.isArray(f.echoWing.flags)) {
+      f.echoWing.flags = {}
+    }
+    f.echoWing.flags.echoWingDone = true
+  }
+
+  // Prism Wing (Observation Room / Phong Quan Sat)
+  const pw = f.prismWing
+  const nestedPrism =
+    pw && typeof pw === 'object' && pw.flags && typeof pw.flags === 'object'
+      ? typeof pw.flags.prismWingDone === 'boolean'
+        ? pw.flags.prismWingDone
+        : typeof pw.flags.prismSolved === 'boolean'
+          ? pw.flags.prismSolved
+          : undefined
+      : undefined
+  const prismDone =
+    nestedPrism !== undefined
+      ? nestedPrism
+      : f.fpEchoSolved === true || f.prismWingDone === true || f.prismSolved === true
+  f.fpEchoSolved = prismDone
+  f.prismWingDone = prismDone
+  f.prismSolved = prismDone
+  if (prismDone) {
+    if (!f.prismWing || typeof f.prismWing !== 'object' || Array.isArray(f.prismWing)) f.prismWing = {}
+    if (!f.prismWing.flags || typeof f.prismWing.flags !== 'object' || Array.isArray(f.prismWing.flags)) {
+      f.prismWing.flags = {}
+    }
+    f.prismWing.flags.prismWingDone = true
+    f.prismWing.flags.prismSolved = true
+  }
   return state
+}
+
+/** Backward-compatible alias: sync Echo flags (and Prism flags) both ways. */
+export function normalizeEchoFlags(state) {
+  return deriveUnlockFlags(state)
+}
+
+/** Backward-compatible alias for the Prism Wing normaliser. */
+export function normalizePrismFlags(state) {
+  return deriveUnlockFlags(state)
 }
 
 /** Every flag a rift room's switches can turn on (the room's mandatory objectives). */
@@ -202,7 +278,7 @@ export function sanitizeRiftState(state, level) {
  */
 export function sanitizeStateForLevel(state, level) {
   if (!state) return state
-  normalizeEchoFlags(state)
+  deriveUnlockFlags(state)
   if (!level) return state
 
   if (level.kind === 'rift') {
@@ -243,14 +319,18 @@ export function sanitizeStateForLevel(state, level) {
  */
 export function sanitizeCheckpoint(rawState, finalLevel = null) {
   if (!rawState) return null
-  const s = normalizeState(rawState)
+  // Work on an isolated copy so sanitising can never mutate the stored
+  // snapshot or a caller's object before the merge into the live state.
+  const s = normalizeState(cloneState(rawState))
   const lv = finalLevel || { sectorId: FINAL_SECTOR, kind: 'combat', finalCore: true, chapter: 4 }
   if (lv.sectorId !== FINAL_SECTOR || s.progress.sectorId !== FINAL_SECTOR) return null
-  normalizeEchoFlags(s)
+  deriveUnlockFlags(s)
   s.ending = null
   s.flags.finalIntent = null
   s.runtime.collected = false
   s.runtime.won = false
+  // v4.9: returning to the turning point restores both heroes at 100 HP.
+  s.runtime.hp = [100, 100]
   s.runtime.gateOpen = expectedGateOpen(s, lv)
   if (!canUseFinalCore(s, lv)) return null
   if (!echoWingComplete(s)) return null

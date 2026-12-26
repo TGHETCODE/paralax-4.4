@@ -10,6 +10,7 @@
    ========================================================================== */
 
 import { applyEffects } from './state.js'
+import { deriveUnlockFlags, prismWingComplete } from './progression.js'
 import {
   ECHO_ITEMS,
   RUNE_ORDER,
@@ -78,7 +79,7 @@ export function fpState(state) {
 }
 
 export function fpSolved(state) {
-  return !!state?.flags?.fpEchoSolved
+  return prismWingComplete(state)
 }
 
 function addItem(state, id) {
@@ -239,10 +240,13 @@ function fpSolve(state) {
     stats: { truth: 1 },
     flags: {
       fpEchoSolved: true,
+      prismWingDone: true,
+      prismSolved: true,
       aldenCorrection: true,
       knowsEchoOrigin: true
     }
   })
+  deriveUnlockFlags(state)
   return {
     title: 'GƯƠNG THỨC GIẤC',
     text: 'Bạn đặt mảnh ký ức vào hốc hình thoi. Mặt gương rạn ra thành những vệt sáng, rồi mở ra một khoảng tối sâu hơn căn phòng.\n\nMột dòng mã hiện lên trên mặt kính: 07-NOVA-PARALLAX.\n\nBốn bức tường khẽ thở. Bạn đã nhìn thấy thứ ECHO giấu sau tất cả.',
@@ -776,6 +780,10 @@ export function createFirstPerson({ sfx, onChange, onSolve, onExit } = {}) {
   let raf = 0
   let frame = 0
   let currentState = null
+  // Anti-skip: a freshly closed room cannot be re-entered on the same key
+  // repeat / within a short guard window.
+  let closedAt = 0
+  const REOPEN_GUARD_MS = 250
   const prismFx = []
   const PRISM_FX_MAX = 80
 
@@ -1094,6 +1102,7 @@ export function createFirstPerson({ sfx, onChange, onSolve, onExit } = {}) {
 
   function openWing() {
     if (open || !state()) return
+    if (Date.now() - closedAt < REOPEN_GUARD_MS) return
     open = true
     hoverId = null
     keypadOpen = false
@@ -1116,9 +1125,18 @@ export function createFirstPerson({ sfx, onChange, onSolve, onExit } = {}) {
   function closeWing() {
     if (!open) return
     open = false
+    closedAt = Date.now()
     cancelAnimationFrame(raf)
     root.classList.add('hidden')
     closeKeypad()
+    hoverId = null
+    // Leaving the wing always closes the active close-up so the main map is
+    // restored in a clean state and prism fusion cannot leak outside.
+    const st = state()
+    if (st) {
+      const r = fpState(st)
+      r.closeup = null
+    }
     try {
       onChange?.()
     } catch {
@@ -1198,7 +1216,8 @@ export function createFirstPerson({ sfx, onChange, onSolve, onExit } = {}) {
   })
   closeBtn?.addEventListener('click', e => {
     e.currentTarget.blur()
-    closeWing()
+    // Same order as ESC: close keypad -> close-up -> exit the wing.
+    back()
   })
 
   keypadEl?.querySelectorAll('[data-fk]').forEach(btn => {

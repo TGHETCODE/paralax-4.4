@@ -14,8 +14,8 @@ export const HARDCORE = Object.freeze({
   bossWind: 0.86,     // Warden wind-ups are shorter (still readable)
   bossFast: 0.88,     // Warden skill loop runs faster
   bossCd: 0.78,       // Warden hover wait is shorter
-  healMul: 0.55,      // heal stations give less
-  reviveHp: 30,       // co-op revive restores less HP
+  healMul: 0.55,      // legacy scaling helper (heal stations now use raw +100)
+  reviveHp: 100,      // v4.9: co-op revive restores the standardized 100 HP
   orbChance: 0.7,     // fewer healing orbs drop
   enrageAt: 0.15,     // final hardcore enrage threshold
   prisonMaxUses: 3,   // Dimensional Prison uses per fight (normal: 2)
@@ -55,7 +55,8 @@ export function hcHeal(amount) {
 }
 
 export function hcReviveHp() {
-  return isHardcore() ? HARDCORE.reviveHp : 40
+  // v4.9 heal standardization: every revive restores 100 HP.
+  return HARDCORE.reviveHp
 }
 
 export function hcOrbChance(chance) {

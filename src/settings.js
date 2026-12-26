@@ -56,7 +56,7 @@ const STR = {
     'topbar.archive': 'HỒ SƠ',
     'topbar.levels': 'MÀN CHƠI',
     'topbar.menu': 'MENU',
-    'topbar.settings': '⚙ CÀI ĐẶT',
+    'topbar.settings': '◫ CÀI ĐẶT',
     'topbar.coopTitle': 'Bật / tắt người chơi thứ hai',
 
     'hud.time': 'TIME',
@@ -115,9 +115,9 @@ const STR = {
     'menu.coop': 'CHƠI MỚI // 2 NGƯỜI CÙNG MÁY',
     'menu.hardcore': 'HARDCORE // NIGHTMARE',
     'menu.character': 'HỒ SƠ NHÂN VẬT',
-    'menu.settings': '⚙ CÀI ĐẶT // NGÔN NGỮ & ĐỒ HỌA',
+    'menu.settings': '◫ CÀI ĐẶT // NGÔN NGỮ & ĐỒ HỌA',
     'menu.echo': 'KHÁM PHÁ KHU ECHO // GIẢI ĐỐ TÚI ĐỒ',
-    'menu.bonds': '♥ HỒ SƠ NHÂN VẬT // TÌNH CẢM',
+    'menu.bonds': '◈ HỒ SƠ NHÂN VẬT // TÌNH CẢM',
     'menu.levels': 'MÀN CHƠI // TIẾN TRÌNH',
     'menu.exit': 'THOÁT',
     'menu.exitHint': 'Đang trong trận // nhấn ESC để trở lại',
@@ -126,8 +126,8 @@ const STR = {
     'menu.kicker': 'DIMENSIONAL CONTAINMENT SYSTEM',
     'menu.hcNote': 'Cực khó: AI nhanh hơn, ít hồi phục hơn, Quản Ngục có thêm giai đoạn.',
 
-    'echo.bonds': '♥ HỒ SƠ NHÂN VẬT',
-    'echo.close': 'RỜI KHU ECHO ✕',
+    'echo.bonds': '◈ HỒ SƠ NHÂN VẬT',
+    'echo.close': '◫ RỜI KHU ECHO',
     'echo.map': 'BẢN ĐỒ KHU ECHO',
     'echo.inv': 'TÚI ĐỒ',
     'echo.invHint': 'Chọn một món đồ rồi bấm vào cảnh để dùng. Chọn hai món để ghép lại.',
@@ -139,7 +139,7 @@ const STR = {
     'echo.intro':
       'Bạn bước vào một cánh nhà không có trên bản đồ cơ sở. Không khí lạnh, phảng phất mùi tro và giấy cũ. Có tiếng gì đó rất khẽ, như tiếng thở của một người đã chờ rất lâu.',
 
-    'bonds.open': '♥ HỒ SƠ NHÂN VẬT',
+    'bonds.open': '◈ HỒ SƠ NHÂN VẬT',
     'bonds.openNote': 'Xem niềm tin và kỷ niệm của 5 nhân vật. Mở kỷ niệm trong Khu Echo.',
     'bonds.title': 'HỒ SƠ NHÂN VẬT // TÌNH CẢM & KỶ NIỆM',
     'bonds.intro':
@@ -199,7 +199,7 @@ const STR = {
     'ending.checkpoint': 'QUAY LẠI BƯỚC NGOẶT',
     'ending.archive': 'XEM HỒ SƠ KẾT THÚC',
 
-    'modal.close': 'ĐÓNG ✕',
+    'modal.close': '◫ ĐÓNG',
     'modal.historyTitle': 'LỊCH SỬ HỘI THOẠI',
     'modal.archiveTitle': 'HỒ SƠ KẾT THÚC // PARALLAX ARCHIVE',
     'modal.settingsTitle': 'CÀI ĐẶT // NGÔN NGỮ & ĐỒ HỌA',
@@ -295,7 +295,7 @@ const STR = {
     'topbar.archive': 'ARCHIVE',
     'topbar.levels': 'LEVELS',
     'topbar.menu': 'MENU',
-    'topbar.settings': '⚙ SETTINGS',
+    'topbar.settings': '◫ SETTINGS',
     'topbar.coopTitle': 'Turn the second player on / off',
 
     'hud.time': 'TIME',
@@ -360,13 +360,13 @@ const STR = {
     'menu.kicker': 'DIMENSIONAL CONTAINMENT SYSTEM',
     'menu.hcNote': 'Extreme: faster AI, less healing, extra Warden phases.',
     'menu.coop': 'NEW GAME // 2 PLAYERS LOCAL',
-    'menu.settings': '⚙ SETTINGS // LANGUAGE & GRAPHICS',
+    'menu.settings': '◫ SETTINGS // LANGUAGE & GRAPHICS',
     'menu.echo': 'EXPLORE THE ECHO WING // INVENTORY PUZZLES',
-    'menu.bonds': '♥ CHARACTER BONDS // AFFECTION',
+    'menu.bonds': '◈ CHARACTER BONDS // AFFECTION',
     'menu.levels': 'LEVELS // PROGRESS',
 
-    'echo.bonds': '♥ CHARACTER BONDS',
-    'echo.close': 'LEAVE THE ECHO WING ✕',
+    'echo.bonds': '◈ CHARACTER BONDS',
+    'echo.close': '◫ LEAVE THE ECHO WING',
     'echo.map': 'ECHO WING MAP',
     'echo.inv': 'INVENTORY',
     'echo.invHint': 'Select an item, then click the scene to use it. Select two items to combine them.',
@@ -378,7 +378,7 @@ const STR = {
     'echo.intro':
       'You step into the Echo Wing — a side of the facility that is on no map. Five rooms connect through doors and stairs. Click objects to examine them, pick items into your inventory, then use or combine them to open the way. Gifts you find can be offered at the Memory Altar in the Observatory to unlock each character\'s personal memory.',
 
-    'bonds.open': '♥ CHARACTER BONDS',
+    'bonds.open': '◈ CHARACTER BONDS',
     'bonds.openNote': 'See the trust and memories of the 5 characters. Unlock memories in the Echo Wing.',
     'bonds.title': 'CHARACTER BONDS // AFFECTION & MEMORIES',
     'bonds.intro':
@@ -438,7 +438,7 @@ const STR = {
     'ending.checkpoint': 'RETURN TO THE TURNING POINT',
     'ending.archive': 'OPEN ENDING ARCHIVE',
 
-    'modal.close': 'CLOSE ✕',
+    'modal.close': '◫ CLOSE',
     'modal.historyTitle': 'DIALOGUE HISTORY',
     'modal.archiveTitle': 'ENDING ARCHIVE // PARALLAX ARCHIVE',
     'modal.settingsTitle': 'SETTINGS // LANGUAGE & GRAPHICS',
